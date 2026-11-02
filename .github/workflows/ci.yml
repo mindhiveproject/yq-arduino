@@ -28,6 +28,17 @@ jobs:
         env:
           YQ_DATA: .yq-data
 
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The same checks the Library Manager registry runs on a submission.
+      # Once the library is accepted, change "submit" to "update".
+      - uses: arduino/arduino-lint-action@v2
+        with:
+          library-manager: submit
+          compliance: strict
+
   compile:
     runs-on: ubuntu-latest
     strategy:

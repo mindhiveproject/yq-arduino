@@ -51,7 +51,7 @@ An ESP32's own classic Bluetooth (`BluetoothSerial`) is a `Stream` too and the a
 
 ## Install
 
-Until it is in the Library Manager, download `YouQuantified-<version>.zip` from the [Releases page](https://github.com/mindhiveproject/yq-arduino/releases) and use **Sketch → Include Library → Add .ZIP Library**, or clone this repository into your Arduino `libraries` folder. PlatformIO: `lib_deps = https://github.com/mindhiveproject/yq-arduino`.
+Until it is in the Library Manager, download this repository as a ZIP and use **Sketch → Include Library → Add .ZIP Library**, or clone it into your Arduino `libraries` folder. PlatformIO: `lib_deps = https://github.com/mindhiveproject/yq-arduino`.
 
 ## Concepts
 
