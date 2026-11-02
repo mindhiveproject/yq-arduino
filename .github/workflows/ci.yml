@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      # The tests compare protocol/vectors.json with yq-data's and run the library
+      # against its real ArduinoReceiver, so a protocol change there fails here.
+      - uses: actions/checkout@v4
+        with:
+          repository: mindhiveproject/yq-data
+          path: .yq-data
+      - run: npm ci --ignore-scripts
+        working-directory: .yq-data
+      - run: pip install msgpack
+      - run: python3 -m unittest discover -s test -v
+        env:
+          YQ_DATA: .yq-data
+
+  compile:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - fqbn: arduino:avr:uno
+            platform: |
+              - name: arduino:avr
+            sketches: |
+              - examples/Sensor
+              - examples/Actuator
+              - examples/ClassicBluetooth
+          - fqbn: esp32:esp32:esp32
+            platform: |
+              - name: esp32:esp32
+                source-url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+            sketches: |
+              - examples/Sensor
+              - examples/Actuator
+              - examples/Esp32Ble
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/compile-sketches@v1
+        with:
+          fqbn: ${{ matrix.fqbn }}
+          platforms: ${{ matrix.platform }}
+          sketch-paths: ${{ matrix.sketches }}
+          libraries: |
+            - source-path: ./

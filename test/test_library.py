@@ -1,0 +1,592 @@
+"""Tests the C++ library against protocol/vectors.json, which yq-data owns.
+
+The library is compiled for the desktop with a mock Arduino core (test/mock) and
+driven through test/harness.cpp, so no board is needed. test/reference.py, an
+independent encoder, reads the messages the vectors do not cover:
+
+    pip install msgpack
+    python3 -m unittest discover -s test -v
+
+It is built twice: once with the defaults for ESP32-class boards (254-byte
+frames) and once with the sizes an Uno gets (64-byte frames, 32-byte buffers).
+"""
+
+import json
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "test"))
+import reference as ref  # noqa: E402
+
+with open(os.path.join(ROOT, "protocol", "vectors.json")) as f:
+    VECTORS = json.load(f)
+
+FRAMES = {f["name"]: f for f in VECTORS["frames"]}
+YQ_DATA = os.environ.get("YQ_DATA", os.path.join(os.path.dirname(ROOT), "yq-data"))
+
+BUILD = tempfile.mkdtemp(prefix="yq-test-")
+BINARIES = {}
+
+AVR_FLAGS = ["-DYQ_MAX_FRAME=64", "-DYQ_MAX_STREAMS=4", "-DYQ_STREAM_BUFFER=32"]
+
+
+def setUpModule():
+    cxx = os.environ.get("CXX", "g++")
+    for name, flags in (("full", []), ("avr", AVR_FLAGS)):
+        out = os.path.join(BUILD, "harness-" + name)
+        cmd = [cxx, "-std=c++11", "-Wall", "-Wextra", "-Werror", "-I" + os.path.join(ROOT, "test", "mock"),
+               "-I" + os.path.join(ROOT, "src"), *flags, os.path.join(ROOT, "test", "harness.cpp"),
+               os.path.join(ROOT, "src", "YQ.cpp"), "-o", out]
+        subprocess.run(cmd, check=True)
+        BINARIES[name] = out
+
+
+def tearDownModule():
+    shutil.rmtree(BUILD, ignore_errors=True)
+
+
+class Board:
+    """One running harness process."""
+
+    def __init__(self, test, build, scenario):
+        self.p = subprocess.Popen([BINARIES[build], scenario], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, text=True, bufsize=1)
+        test.addCleanup(self.close)
+
+    def close(self):
+        self.p.stdin.close()
+        self.p.wait()
+        self.p.stdout.close()
+
+    def cmd(self, line):
+        self.p.stdin.write(line + "\n")
+        self.p.stdin.flush()
+        return self.p.stdout.readline().strip()
+
+    def feed(self, wire):
+        self.cmd("rx " + wire.hex())
+        self.cmd("poll")
+
+    def send(self, msg):
+        self.feed(ref.frame(msg))
+
+    def raw_out(self):
+        return bytes.fromhex(self.cmd("tx")[2:])
+
+    def out(self):
+        """Everything the board has written, as decoded messages."""
+        wire = self.raw_out()
+        frames = [p for p in wire.split(b"\x00") if p]
+        return [ref.unframe(p + b"\x00") for p in frames]
+
+    def state(self):
+        _, streaming, dropped = self.cmd("state").split()
+        return bool(int(streaming)), int(dropped)
+
+    def start(self):
+        """hello + start, with the descriptors read and discarded."""
+        self.send([4, 1])
+        self.out()
+        self.send([5])
+
+
+def vector(name):
+    """The wire bytes of a frame in vectors.json."""
+    return bytes.fromhex(FRAMES[name]["frame"])
+
+
+def float32(v):
+    return struct.unpack("<f", struct.pack("<f", v))[0]
+
+
+def normalised_stream(body):
+    """A `stream` body with its defaults filled in and floats as float32. The
+    vectors omit `c` where it is 1 and the library always sends it; both are valid."""
+    out = dict(body)
+    out.setdefault("c", 1)
+    for k in ("k", "o"):
+        if k in out:
+            out[k] = float32(out[k])
+    return out
+
+
+def data_samples(msg, fmt="<h"):
+    assert msg[0] == 3, msg
+    payload = msg[3]
+    size = struct.calcsize(fmt)
+    return list(struct.unpack("<%d%s" % (len(payload) // size, fmt[1]), payload))
+
+
+class Vectors(unittest.TestCase):
+    """protocol/vectors.json: the bytes both sides of the protocol are held to."""
+
+    @unittest.skipUnless(os.path.exists(os.path.join(YQ_DATA, "protocol", "vectors.json")), "yq-data not found")
+    def test_copy_matches_yq_data(self):
+        with open(os.path.join(YQ_DATA, "protocol", "vectors.json")) as f:
+            self.assertEqual(VECTORS, json.load(f), "copy yq-data's protocol/vectors.json here")
+
+    def test_reference_encoder_agrees(self):
+        for f in VECTORS["frames"]:
+            with self.subTest(f["name"]):
+                self.assertEqual(ref.frame(ref.materialise(f["message"])).hex(" "), f["frame"])
+
+    def test_crc16(self):
+        d = Board(self, "full", "spec")
+        for c in VECTORS["crc16"]["cases"]:
+            with self.subTest(c["text"]):
+                self.assertEqual(d.cmd("crc " + bytes.fromhex(c["input"]).hex()), "crc %d" % int(c["crc"], 16))
+
+    def test_cobs_decode(self):
+        d = Board(self, "full", "spec")
+        for v in VECTORS["cobs"]:
+            with self.subTest(v["name"]):
+                decoded = d.cmd("cobs " + bytes.fromhex(v["encoded"]).hex())
+                self.assertEqual(decoded, ("cobs " + bytes.fromhex(v["decoded"]).hex()).strip())
+
+    def test_cobs_rejects_malformed_input(self):
+        d = Board(self, "full", "spec")
+        self.assertEqual(d.cmd("cobs 7f9204"), "cobs error")  # block longer than the data
+        self.assertEqual(d.cmd("cobs 0100"), "cobs error")  # a zero code byte
+
+    def test_framer_produces_every_frame(self):
+        d = Board(self, "full", "spec")
+        for f in VECTORS["frames"]:
+            with self.subTest(f["name"]):
+                self.assertEqual(d.cmd("frame " + bytes.fromhex(f["body"]).hex()),
+                                 "frame " + bytes.fromhex(f["frame"]).hex())
+
+    def test_every_frame_is_accepted(self):
+        for f in VECTORS["frames"]:
+            with self.subTest(f["name"]):
+                d = Board(self, "full", "io")
+                d.feed(bytes.fromhex(f["frame"]))
+                self.assertEqual(d.state()[1], 0, "valid frame was dropped")
+
+    def test_invalid_frames_are_dropped_and_counted(self):
+        for f in VECTORS["invalidFrames"]:
+            with self.subTest(f["name"]):
+                d = Board(self, "full", "io")
+                d.feed(bytes.fromhex(f["frame"]))
+                self.assertEqual(d.state(), (False, 1))
+                self.assertEqual(d.out(), [])
+                d.send([4, 1])  # and the next good frame still works
+                self.assertEqual(len(d.out()), 6)
+
+    def test_byte_streams_in_any_chunking(self):
+        effects = {"hello": 1, "start": 0, "stop": 0}
+        for v in VECTORS["byteStreams"]:
+            wire = bytes.fromhex(v["bytes"])
+            for chunk in (1, 2, 3, 7, len(wire)):
+                with self.subTest(v["name"], chunk=chunk):
+                    d = Board(self, "full", "spec")
+                    for i in range(0, len(wire), chunk):
+                        d.feed(wire[i : i + chunk])
+                    self.assertEqual(d.state(), (v["messages"][-1] == "start", v["dropped"]))
+                    # hello is answered with `board` plus the board's one stream.
+                    self.assertEqual(len(d.out()), 2 * sum(effects[m] for m in v["messages"]))
+
+
+class WorkedExample(unittest.TestCase):
+    """The bytes printed in §4 of the spec, from a 64-byte-frame (Uno) build."""
+
+    def test_hello_gets_board_then_stream_descriptors(self):
+        d = Board(self, "avr", "spec")
+        self.assertEqual(d.cmd("begin"), "begin 1")
+        self.assertEqual(d.raw_out(), b"\x00")  # the flush on open
+        d.feed(vector("hello"))
+        self.assertEqual(d.raw_out(), vector("board") + vector("stream: 10-bit pin"))
+
+    def test_start_and_stop(self):
+        d = Board(self, "avr", "spec")
+        d.cmd("begin")
+        d.feed(vector("start"))
+        self.assertEqual(d.state(), (True, 0))
+        d.feed(vector("stop"))
+        self.assertEqual(d.state(), (False, 0))
+
+    def test_ping_gets_pong_with_board_time(self):
+        d = Board(self, "avr", "spec")
+        d.cmd("begin")
+        d.cmd("time 123456")
+        d.feed(vector("ping"))
+        self.assertEqual(d.raw_out()[1:], vector("pong"))  # [0] is the flush byte
+
+    def test_data_frame(self):
+        d = Board(self, "avr", "two")
+        d.start()
+        d.cmd("time 123456")
+        d.cmd("push b 100 -2 3000")
+        self.assertEqual(d.raw_out(), vector("data: three int16 samples"))
+
+
+class Session(unittest.TestCase):
+    def test_no_data_before_start(self):
+        d = Board(self, "full", "io")
+        d.send([4, 1])
+        d.out()
+        self.assertEqual(d.cmd("push btn 1"), "push 0")
+        self.assertEqual(d.out(), [])
+
+    def test_start_stop_gate_data(self):
+        d = Board(self, "full", "io")
+        d.start()
+        self.assertEqual(d.cmd("push btn 1"), "push 1")
+        self.assertEqual(len(d.out()), 1)
+        d.send([6])
+        self.assertEqual(d.cmd("push btn 1"), "push 0")
+        self.assertEqual(d.out(), [])
+
+    def test_hello_always_returns_to_idle(self):
+        d = Board(self, "full", "io")
+        d.start()
+        self.assertTrue(d.state()[0])
+        d.send([4, 1])
+        self.assertFalse(d.state()[0])
+        self.assertEqual(len(d.out()), 1 + 5)  # board + 5 streams
+
+    def test_hello_clears_buffers(self):
+        d = Board(self, "full", "io")
+        d.start()
+        d.cmd("push acc 1 2 3")  # a partial chunk
+        d.send([4, 1])
+        d.out()
+        d.send([5])
+        d.cmd("push acc " + " ".join(["7"] * 15))  # exactly one chunk of 5 samples
+        samples = data_samples(d.out()[0])
+        self.assertEqual(samples, [7] * 15)
+
+    def test_ping_answers_in_any_state(self):
+        d = Board(self, "full", "io")  # "io" counts microseconds
+        d.cmd("time 5")
+        d.send([7, 70000])
+        self.assertEqual(d.out(), [[8, 70000, 5000]])
+
+    def test_unknown_message_types_are_ignored_not_counted(self):
+        d = Board(self, "full", "io")
+        d.send([99, "ignored", {"x": 1}])
+        self.assertEqual((d.out(), d.state()), ([], (False, 0)))
+
+    def test_lone_zero_bytes_are_ignored(self):
+        d = Board(self, "full", "io")
+        d.feed(b"\x00\x00\x00")
+        self.assertEqual(d.state(), (False, 0))
+
+    def test_repeated_hello_describes_the_board_each_time(self):
+        d = Board(self, "avr", "spec")
+        d.cmd("begin")
+        d.raw_out()
+        for _ in range(3):
+            d.feed(vector("hello"))
+        self.assertEqual(d.raw_out(), (vector("board") + vector("stream: 10-bit pin")) * 3)
+
+    def test_resyncs_after_garbage(self):
+        d = Board(self, "full", "io")
+        d.feed(bytes([0x11, 0x22, 0x33, 0x44]) + b"\x00")
+        d.feed(ref.frame([5]))
+        self.assertEqual(d.state(), (True, 1))
+
+    def test_oversize_frame_is_discarded_through_its_delimiter(self):
+        d = Board(self, "avr", "io")  # 64-byte frames; the 252-byte one is too long
+        d.feed(vector("data: maximum payload"))
+        self.assertEqual(d.state(), (False, 1))
+        d.send([5])
+        self.assertTrue(d.state()[0])
+
+    def test_maximum_size_frame_is_accepted_when_it_fits(self):
+        d = Board(self, "full", "io")
+        d.feed(vector("data: maximum payload"))
+        self.assertEqual(d.state()[1], 0)  # queued on the led sink
+        self.assertEqual(d.cmd("avail led"), "avail 240")
+
+    def test_frame_of_exactly_mf_bytes_is_accepted_and_one_more_is_not(self):
+        # [3, 1, 0, bin(n)] is 6 bytes around the payload, plus the 2-byte CRC.
+        d = Board(self, "avr", "io")
+        d.send([3, 1, 0, bytes([7]) * (64 - 8)])
+        self.assertEqual(d.state(), (False, 0))
+        self.assertEqual(d.cmd("avail led"), "avail 32")
+        d.send([3, 1, 0, bytes([7]) * (64 - 8 + 1)])
+        self.assertEqual(d.state(), (False, 1))
+
+    def test_a_naive_encoders_trailing_block_is_accepted_at_the_limit(self):
+        # §2.1: body + CRC of exactly 254 nonzero bytes is `ff ... 00`. A naive
+        # encoder writes `ff ... 01 00`, and a decoder must accept both.
+        wire = next(w for w in (ref.frame([3, 1, 0x01010101, bytes([n]) * 242]) for n in range(1, 256))
+                    if w[0] == 0xFF)
+        self.assertEqual(len(wire), 256)
+        d = Board(self, "full", "io")
+        d.feed(wire[:-1] + b"\x01\x00")
+        self.assertEqual(d.state(), (False, 0))
+        self.assertEqual(d.cmd("avail led"), "avail 240")
+
+
+class Descriptors(unittest.TestCase):
+    def setUp(self):
+        self.d = Board(self, "full", "io")
+        self.d.send([4, 1])
+        self.msgs = self.d.out()
+
+    def test_board(self):
+        self.assertEqual(self.msgs[0], [1, {"v": 1, "id": "esp32_1", "tu": "us", "mf": 254, "ns": 5,
+                                            "name": "Lab ESP32", "fw": "0.1.0"}])
+
+    def test_streams_arrive_in_index_order(self):
+        self.assertEqual([m[1]["i"] for m in self.msgs[1:]], [0, 1, 2, 3, 4])
+
+    def test_multichannel_source(self):
+        self.assertEqual(self.msgs[1], [2, {"i": 0, "n": "acc", "m": "accelerometer", "c": 3, "r": 100, "f": 0,
+                                            "k": 0.5, "o": -1.0, "l": ["x", "y", "z"], "u": "g"}])
+
+    def test_sink(self):
+        self.assertEqual(self.msgs[2], [2, {"i": 1, "n": "led", "m": "unknown", "d": 1, "c": 1, "f": 3}])
+
+    def test_categorical_source_is_irregular(self):
+        self.assertEqual(self.msgs[3], [2, {"i": 2, "n": "btn", "m": "event_marker", "c": 1, "f": 3,
+                                            "q": ["released", "pressed"]}])
+
+    def test_sink_with_calibration(self):
+        s = self.msgs[4][1]
+        self.assertEqual((s["d"], s["f"], s["o"]), (1, 0, 90.0))
+        self.assertAlmostEqual(s["k"], 0.1, places=7)
+
+    def test_match_the_vectors(self):
+        d = Board(self, "full", "vectors")
+        d.send([4, 1])
+        streams = [m[1] for m in d.out()[1:]]
+        for name in ("stream: 10-bit pin", "stream: labelled accelerometer", "stream: categorical button",
+                     "stream: sink", "stream: offset and signed"):
+            with self.subTest(name):
+                expected = FRAMES[name]["message"][1]
+                self.assertEqual(normalised_stream(streams[expected["i"]]), normalised_stream(expected))
+
+    def test_board_with_name_and_firmware_matches_the_vector(self):
+        d = Board(self, "full", "named")
+        d.send([4, 1])
+        self.assertTrue(d.raw_out().startswith(vector("board with name and firmware")))
+
+    def test_categorical_stream_is_one_irregular_channel_however_it_was_declared(self):
+        # What the app assumes: it forces c to 1, ignores r, and expects one
+        # sample per message, so anything else would be misread.
+        d = Board(self, "full", "cat")
+        d.start()
+        d.send([4, 1])
+        stream = d.out()[1][1]
+        self.assertEqual(stream["c"], 1)
+        self.assertNotIn("r", stream)
+        d.send([5])
+        d.cmd("time 4")
+        d.cmd("push btn 1")
+        self.assertEqual(d.out(), [[3, 0, 4, b"\x01"]])
+
+    def test_board_message_drops_its_optional_parts_to_fit(self):
+        d = Board(self, "avr", "longname")
+        self.assertEqual(d.cmd("begin"), "begin 1")
+        d.out()
+        d.send([4, 1])
+        board = d.out()[0]
+        self.assertEqual(board[0], 1)
+        self.assertEqual(board[1]["id"], "a-board-id")
+        self.assertNotIn("name", board[1])
+
+    def test_board_id_that_cannot_fit_fails_begin(self):
+        d = Board(self, "avr", "longid")
+        self.assertEqual(d.cmd("begin"), "begin 0")
+        d.out()
+        d.send([4, 1])
+        self.assertEqual(d.out(), [])  # the app would ignore streams with no board
+
+    def test_matches_reference_encoding_of_the_same_messages(self):
+        self.assertEqual(self.d.raw_out(), b"")  # nothing left over
+        d = Board(self, "full", "io")
+        d.send([4, 1])
+        wire = d.raw_out()
+        expected = b"".join(ref.frame(m) for m in self.msgs)
+        self.assertEqual(wire, expected)
+
+    def test_optional_parts_are_dropped_to_fit_small_frames(self):
+        d = Board(self, "avr", "tight")
+        self.assertEqual(d.cmd("begin"), "begin 1")
+        d.out()
+        d.send([4, 1])
+        msgs = d.out()
+        self.assertEqual(len(msgs), 2)
+        stream = msgs[1][1]
+        self.assertNotIn("l", stream)
+        self.assertEqual((stream["i"], stream["c"], stream["r"], stream["f"]), (0, 3, 10, 0))
+
+    def test_stream_that_cannot_fit_one_sample_fails_begin(self):
+        d = Board(self, "avr", "wide")
+        self.assertEqual(d.cmd("begin"), "begin 0")
+        d.out()
+        d.send([4, 1])
+        self.assertEqual(d.out(), [])  # stays silent rather than send a broken descriptor
+
+
+class Sources(unittest.TestCase):
+    def test_default_chunk_is_about_50ms(self):
+        d = Board(self, "full", "io")
+        d.start()
+        d.cmd("time 10")
+        for i in range(14):
+            d.cmd("push acc %d" % i)
+        self.assertEqual(d.out(), [])  # 14 values: four whole samples and a half
+        d.cmd("time 20")
+        d.cmd("push acc 14")  # the 15th value completes the fifth sample (100 Hz / 20)
+        [msg] = d.out()
+        self.assertEqual(msg[:3], [3, 0, 10000])  # stamped when the first value arrived, in us
+        self.assertEqual(data_samples(msg), list(range(15)))
+
+    def test_flush_sends_whole_samples_and_keeps_the_rest(self):
+        d = Board(self, "full", "io")
+        d.start()
+        d.cmd("time 1")
+        d.cmd("push acc 1 2 3 4")
+        d.cmd("flush")
+        [msg] = d.out()
+        self.assertEqual(data_samples(msg), [1, 2, 3])
+        d.cmd("time 2")
+        d.cmd("push acc 5 6")
+        d.cmd("flush acc")
+        [msg] = d.out()
+        self.assertEqual((msg[2], data_samples(msg)), (1000, [4, 5, 6]))  # stamped when value 4 arrived
+
+    def test_flush_with_nothing_buffered_sends_nothing(self):
+        d = Board(self, "full", "io")
+        d.start()
+        d.cmd("flush")
+        self.assertEqual(d.out(), [])
+
+    def test_irregular_stream_sends_every_push_with_its_own_time(self):
+        d = Board(self, "full", "io")
+        d.start()
+        d.cmd("time 3")
+        d.cmd("push btn 1")
+        d.cmd("time 9")
+        d.cmd("push btn 0")
+        self.assertEqual(d.out(), [[3, 2, 3000, b"\x01"], [3, 2, 9000, b"\x00"]])
+
+    def test_values_are_clamped_to_the_format(self):
+        d = Board(self, "full", "io")
+        d.start()
+        d.cmd("push btn 300 -5 128")
+        self.assertEqual([m[3] for m in d.out()], [b"\xff", b"\x00", b"\x80"])
+        d.cmd("push tmp 300")
+        d.cmd("push tmp -300")
+        self.assertEqual([data_samples(m, "<b") for m in d.out()], [[127], [-128]])
+
+    def test_push_value_applies_scale_and_offset(self):
+        d = Board(self, "full", "io")
+        d.start()
+        d.cmd("pushv tmp 22.6 -3.5 1e9")  # int8, scale 1: rounds half away from zero, then clamps
+        self.assertEqual([data_samples(m, "<b") for m in d.out()], [[23], [-4], [127]])
+        d.cmd("pushv acc " + " ".join(["1.5"] * 15))  # scale 0.5, offset -1: (1.5 + 1) / 0.5
+        self.assertEqual(data_samples(d.out()[0]), [5] * 15)
+
+    def test_frames_never_exceed_the_advertised_maximum(self):
+        for build, mf, per_frame in (("full", 254, 120), ("avr", 64, 16)):
+            with self.subTest(build):
+                d = Board(self, build, "fast")
+                d.start()
+                d.cmd("push s " + " ".join(["1"] * (per_frame * 2)))
+                wire = d.raw_out()
+                frames = [p for p in wire.split(b"\x00") if p]
+                self.assertEqual(len(frames), 2)
+                for p in frames:
+                    self.assertLessEqual(len(p), mf + 1)
+                    self.assertEqual(len(data_samples(ref.unframe(p + b"\x00"))), per_frame)
+
+
+class Sinks(unittest.TestCase):
+    def test_values_arrive_in_order_and_empty_reads_zero(self):
+        d = Board(self, "full", "io")
+        d.send([3, 1, 0, bytes([10, 20, 30])])
+        self.assertEqual(d.cmd("avail led"), "avail 3")
+        self.assertEqual([d.cmd("read led") for _ in range(4)], ["read 10", "read 20", "read 30", "read 0"])
+
+    def test_signed_16_bit_values_and_scaling(self):
+        d = Board(self, "full", "io")
+        d.send([3, 3, 0, struct.pack("<hh", -2, 300)])
+        self.assertEqual(d.cmd("avail servo"), "avail 2")
+        self.assertEqual(d.cmd("read servo"), "read -2")
+        self.assertAlmostEqual(float(d.cmd("readv servo").split()[1]), 300 * 0.1 + 90, places=4)
+
+    def test_full_queue_drops_the_oldest(self):
+        d = Board(self, "avr", "io")  # 32-byte queues
+        d.send([3, 1, 0, bytes(range(40))])
+        self.assertEqual(d.cmd("avail led"), "avail 32")
+        self.assertEqual(d.cmd("read led"), "read 8")
+
+    def test_full_multichannel_queue_drops_whole_samples(self):
+        d = Board(self, "avr", "rgb")  # 32-byte queue: ten 3-byte samples
+        samples = [(i * 10, i * 10 + 1, i * 10 + 2) for i in range(1, 12)]
+        d.send([3, 0, 0, bytes(v for s in samples for v in s)])
+        self.assertEqual(d.cmd("avail rgb"), "avail 30")
+        self.assertEqual([d.cmd("read rgb") for _ in range(3)], ["read 20", "read 21", "read 22"])
+
+    def test_partial_trailing_sample_is_ignored(self):
+        d = Board(self, "avr", "rgb")
+        d.send([3, 0, 0, bytes([1, 2, 3, 4])])
+        self.assertEqual(d.cmd("avail rgb"), "avail 3")
+
+    def test_sink_too_wide_for_its_queue_ignores_data(self):
+        d = Board(self, "avr", "widesink")
+        self.assertEqual(d.cmd("begin"), "begin 0")
+        d.send([3, 0, 0, bytes(40)])
+        self.assertEqual(d.cmd("avail w"), "avail 0")
+
+    def test_odd_trailing_byte_of_a_16_bit_sink_is_ignored(self):
+        d = Board(self, "full", "io")
+        d.send([3, 3, 0, bytes([1, 0, 9])])
+        self.assertEqual(d.cmd("avail servo"), "avail 1")
+
+    def test_data_for_sources_and_unknown_streams_is_ignored(self):
+        d = Board(self, "full", "io")
+        d.send([3, 0, 0, bytes(6)])
+        d.send([3, 2, 0, bytes([1])])
+        d.send([3, 77, 0, bytes([1])])
+        d.feed(vector("data: high index"))
+        self.assertEqual(d.state(), (False, 0))
+        self.assertEqual(d.out(), [])
+        self.assertEqual(d.cmd("avail led"), "avail 0")
+
+    def test_sinks_work_before_start_and_survive_start_and_stop(self):
+        d = Board(self, "full", "io")
+        d.send([3, 1, 0, bytes([5])])
+        d.send([5])
+        d.send([6])
+        self.assertEqual(d.cmd("avail led"), "avail 1")
+        d.send([4, 1])  # hello resets everything
+        self.assertEqual(d.cmd("avail led"), "avail 0")
+
+    def test_malformed_data_message_is_counted(self):
+        d = Board(self, "full", "io")
+        d.send([3, 1])
+        self.assertEqual(d.state(), (False, 1))
+
+
+@unittest.skipUnless(os.path.exists(os.path.join(YQ_DATA, "node_modules", ".bin", "esbuild")),
+                     "needs a yq-data checkout with npm install run; set YQ_DATA if it is not next to this repo")
+class AgainstTheApp(unittest.TestCase):
+    """yq-data's real ArduinoReceiver and SerialTransport, driving the compiled library."""
+
+    def test_app(self):
+        bundle = os.path.join(BUILD, "app_e2e.js")
+        subprocess.run([os.path.join(YQ_DATA, "node_modules", ".bin", "esbuild"), os.path.join(ROOT, "test", "app_e2e.ts"),
+                        "--bundle", "--platform=node", "--format=cjs", "--log-level=warning",
+                        "--alias:yq-data=" + os.path.abspath(YQ_DATA), "--outfile=" + bundle], check=True)
+        run = subprocess.run(["node", bundle, BINARIES["full"], BINARIES["avr"]], capture_output=True, text=True,
+                             timeout=120)
+        results = [json.loads(line) for line in run.stdout.splitlines() if line.startswith("{")]
+        self.assertTrue(results, run.stdout + run.stderr)
+        for r in results:
+            with self.subTest(r["name"]):
+                self.assertIsNone(r["error"], r["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()
