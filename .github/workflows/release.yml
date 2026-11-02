@@ -1,0 +1,33 @@
+name: Release
+
+# Push a tag like v0.1.0 to publish a release with an Arduino-ready ZIP.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the tag matches library.properties
+        run: |
+          version=$(sed -n 's/^version=//p' library.properties)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match library.properties version $version" >&2
+            exit 1
+          fi
+      # Only what the Arduino IDE needs, inside a folder named after the library.
+      # The tests and protocol vectors stay out of the sketchbook.
+      - name: Build ZIP
+        run: |
+          mkdir YouQuantified
+          cp -r src examples keywords.txt library.properties README.md YouQuantified/
+          zip -r "YouQuantified-${GITHUB_REF_NAME#v}.zip" YouQuantified
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" YouQuantified-*.zip --title "$GITHUB_REF_NAME" --generate-notes
