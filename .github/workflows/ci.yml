@@ -40,7 +40,10 @@ jobs:
           compliance: strict
 
   compile:
-    runs-on: ubuntu-latest
+    # Not ubuntu-latest: arduino/compile-sketches pins Python 3.12.4 exactly, and
+    # that build does not exist for Ubuntu 26.04, which ubuntu-latest now points
+    # to. Move this back once the action updates its pin.
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:

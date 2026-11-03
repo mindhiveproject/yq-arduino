@@ -1,9 +1,9 @@
 // Streams an analog pin over Bluetooth Low Energy and lets the app switch the
 // built-in LED. ESP32 only.
 //
-// The board shows up as "YQ ESP32", on the Nordic UART Service. yq-data's
-// BluetoothTransport does not exist yet (phase 5 of the spec), so ArduinoReceiver
-// cannot reach this sketch until it does. Over USB, use the Sensor example.
+// The board shows up as "YQ ESP32", on the Nordic UART Service. The app has no
+// Bluetooth Low Energy transport yet, so it cannot reach this sketch until it
+// does. Over USB, use the Sensor example.
 #include <YQ.h>
 #include <YQBle.h>
 
