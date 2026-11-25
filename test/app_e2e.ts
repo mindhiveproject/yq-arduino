@@ -1,10 +1,10 @@
-// The library against the real app: yq-data's ArduinoReceiver and SerialTransport
-// on one end, the library compiled for the desktop (test/harness.cpp) on the
-// other. Only the serial port is replaced, by the in-memory one yq-data's own
-// tests use. test_library.py bundles and runs this, and it needs a yq-data
-// checkout with its dependencies installed.
+// The library against the real app: yq-data's ArduinoReceiver and its transports
+// on one end, the library compiled for the desktop (test/harness.cpp and
+// test/ble_harness.cpp) on the other. Only the serial port and the radio are
+// replaced, by the in-memory ones yq-data's own tests use. test_library.py bundles
+// and runs this, and it needs a yq-data checkout with its dependencies installed.
 //
-//   usage: node bundle.js <full harness> <avr harness>
+//   usage: node bundle.js <full harness> <avr harness> <ble harness>
 //
 // Prints one JSON line per check: {"name": ..., "error": null | "..."}.
 
@@ -13,10 +13,12 @@ import { ChildProcess, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 
 import { ArduinoOptions, ArduinoReceiver } from "yq-data/src/receiver/devices/arduino";
+import { BluetoothTransport } from "yq-data/src/transport/bluetooth";
 import { SerialTransport } from "yq-data/src/transport/serial";
 import { SimulatedSerialPort } from "yq-data/src/transport/simulated_arduino";
+import { SimulatedBluetoothDevice } from "yq-data/src/transport/simulated_bluetooth";
 
-const [fullBinary, avrBinary] = process.argv.slice(2);
+const [fullBinary, avrBinary, bleBinary] = process.argv.slice(2);
 
 const toHex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex");
 
@@ -110,31 +112,100 @@ class Sketch {
   }
 }
 
+/**
+ * The Esp32Ble sketch on the far end of an in-memory radio. Each notification
+ * YQBleStream sends arrives as one, cut off at the MTU if it did not fit.
+ */
+class BleSketch {
+  readonly device: SimulatedBluetoothDevice;
+  private readonly child: ChildProcess;
+  private readonly replies: Array<(line: string) => void> = [];
+
+  constructor(mtu: number) {
+    this.device = new SimulatedBluetoothDevice({ name: "YQ ESP32", mtu });
+    this.child = spawn(bleBinary, [], { stdio: ["pipe", "pipe", "inherit"] });
+    createInterface({ input: this.child.stdout! }).on("line", (line) => {
+      this.replies.shift()?.(line.trim());
+    });
+    this.device.onOpen = () => {
+      this.cmd("connect");
+      this.cmd(`mtu ${mtu}`);
+    };
+    this.device.onClose = () => {
+      this.cmd("disconnect");
+      this.cmd("loop");
+    };
+    this.device.onWrite = (bytes) => {
+      this.cmd(`write ${toHex(bytes)}`);
+      void this.run("loop");
+    };
+    this.cmd("begin");
+  }
+
+  cmd(line: string): Promise<string> {
+    return new Promise((resolve) => {
+      this.replies.push(resolve);
+      this.child.stdin!.write(line + "\n");
+    });
+  }
+
+  async run(line: string): Promise<string> {
+    const reply = await this.cmd(line);
+    const notes = (await this.cmd("notes")).split(" ").slice(1);
+    for (const hex of notes) this.device.notify(Uint8Array.from(Buffer.from(hex, "hex")));
+    return reply;
+  }
+
+  async streaming(): Promise<boolean> {
+    return (await this.cmd("state")).split(" ")[1] === "1";
+  }
+
+  async read(stream: string, count: number): Promise<number[]> {
+    const out: number[] = [];
+    for (let i = 0; i < count; i++) out.push(Number((await this.cmd(`read ${stream}`)).split(" ")[1]));
+    return out;
+  }
+
+  close() {
+    this.child.stdin!.end();
+  }
+}
+
 interface Rig {
-  sketch: Sketch;
-  transport: SerialTransport;
+  sketch: { close(): void };
+  transport: SerialTransport | BluetoothTransport;
   board: ArduinoReceiver;
   packets: Array<{ streamID: string; data: Float32Array; deviceTime?: number; labels?: string[] }>;
 }
 
 const open: Rig[] = [];
 
-function attach(sketch: Sketch, options: ArduinoOptions = {}): Rig {
+function attach(sketch: Sketch, options: ArduinoOptions = {}): Rig & { sketch: Sketch; transport: SerialTransport } {
   const transport = new SerialTransport(sketch.port);
   const board = new ArduinoReceiver(transport, options);
-  const rig: Rig = { sketch, transport, board, packets: [] };
+  const rig = { sketch, transport, board, packets: [] as Rig["packets"] };
   board.data.subscribe((packet: any) => rig.packets.push(packet));
   open.push(rig);
   return rig;
 }
 
-async function connected(binary: string, scenario: string, options: SketchOptions = {}): Promise<Rig> {
+function attachBle(mtu: number, options: ArduinoOptions = {}) {
+  const sketch = new BleSketch(mtu);
+  const transport = new BluetoothTransport(sketch.device);
+  const board = new ArduinoReceiver(transport, options);
+  const rig = { sketch, transport, board, packets: [] as Rig["packets"] };
+  board.data.subscribe((packet: any) => rig.packets.push(packet));
+  open.push(rig);
+  return rig;
+}
+
+async function connected(binary: string, scenario: string, options: SketchOptions = {}) {
   const rig = attach(new Sketch(binary, scenario, options));
   await rig.board.connect();
   return rig;
 }
 
-const framesDropped = (transport: SerialTransport) =>
+const framesDropped = (transport: Rig["transport"]) =>
   Object.values(transport.stats.dropped).reduce((a, b) => a + b, 0);
 
 function close(actual: ArrayLike<number>, expected: number[]) {
@@ -308,6 +379,82 @@ const checks: Record<string, () => Promise<void>> = {
     assert.equal(await first.sketch.streaming(), false, "hello should reset the board to idle");
     assert.deepEqual(second.board.sinks.map((s) => s.name), ["led", "servo"]);
   },
+
+  // Over Bluetooth Low Energy: YQBleStream compiled against the mock radio, and
+  // yq-data's BluetoothTransport. MTU 23 is the smallest there is, 185 is what a
+  // desktop often negotiates, and 247 fits this library's largest frame whole.
+  ...Object.fromEntries(
+    [23, 185, 247].map((mtu) => [
+      `Bluetooth at MTU ${mtu}: describes itself, streams and takes writes`,
+      async () => {
+        const { sketch, board, packets, transport } = attachBle(mtu);
+        await board.connect();
+        assert.deepEqual(board.sources.map((s) => s.name), ["pot", "wave"]);
+        assert.deepEqual(board.sinks.map((s) => s.name), ["led"]);
+        assert.equal(board.protocol.board!.id, "esp32-1");
+
+        board.startStream();
+        await board.ping();
+
+        // Enough to fill a whole frame, which spans several notifications at 23.
+        const expected = Array.from({ length: 90 }, (_, i) => i - 45);
+        for (let i = 0; i < 30; i++) {
+          await sketch.run(`push wave ${expected.slice(i * 3, i * 3 + 3).join(" ")}`);
+        }
+        await until(() => packets.length === 1, "a full frame");
+        close(packets[0].data, expected);
+
+        board.write("led", 200);
+        await board.ping();
+        assert.deepEqual(await sketch.read("led", 1), [200]);
+
+        assert.equal(framesDropped(transport), 0);
+        assert.equal(await sketch.cmd("truncated"), "truncated 0");
+      },
+    ])
+  ),
+
+  async "Bluetooth: a lost link idles the board, and connect() starts over"() {
+    const { sketch, board, packets, transport } = attachBle(23);
+    await board.connect();
+    board.startStream();
+    await board.ping();
+    assert.equal(await sketch.streaming(), true);
+
+    sketch.device.drop();
+    assert.equal(transport.isOpen, false);
+    assert.equal(board.isConnected, false);
+    await until(() => !transport.isOpen, "the link to close");
+    assert.equal(await sketch.streaming(), false);
+
+    await board.connect();
+    board.startStream();
+    await board.ping();
+    assert.equal(await sketch.streaming(), true);
+
+    await sketch.run("push pot 1000");
+    await sketch.run("flush");
+    await until(() => packets.length === 1, "a packet after reconnecting");
+    assert.equal(framesDropped(transport), 0);
+  },
+
+  async "Bluetooth: disconnecting tells the board to stop, and it can come back"() {
+    const { sketch, board, transport } = attachBle(23);
+    await board.connect();
+    board.startStream();
+    await board.ping();
+
+    await board.disconnect();
+    await transport.closed;
+    assert.equal(await sketch.streaming(), false);
+
+    const again = new BluetoothTransport(transport.device);
+    const second = new ArduinoReceiver(again);
+    await second.connect();
+    assert.deepEqual(second.sinks.map((s) => s.name), ["led"]);
+    await second.disconnect();
+    await again.closed;
+  },
 };
 
 async function main() {
@@ -318,10 +465,13 @@ async function main() {
     } catch (e) {
       error = e instanceof Error ? e.stack ?? e.message : String(e);
     }
-    for (const rig of open.splice(0)) {
+    // Two rigs may share a sketch, so it closes only once both have let go of it.
+    const rigs = open.splice(0);
+    for (const rig of rigs) {
       await rig.board.disconnect().catch(() => {});
-      rig.sketch.close();
+      await rig.transport.closed;
     }
+    for (const rig of rigs) rig.sketch.close();
     console.log(JSON.stringify({ name, error }));
   }
   process.exit(0);

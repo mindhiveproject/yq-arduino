@@ -20,24 +20,28 @@ class __FlashStringHelper;
 extern uint32_t mock_millis;
 inline uint32_t millis() { return mock_millis; }
 inline uint32_t micros() { return mock_millis * 1000u; }
+inline void delay(uint32_t ms) { mock_millis += ms; }
 
 class Stream {
  public:
   std::deque<uint8_t> rx;     // bytes the "app" has sent
   std::vector<uint8_t> tx;    // bytes the device has written
 
-  int available() { return (int)rx.size(); }
-  int read() {
+  virtual ~Stream() {}
+  virtual int available() { return (int)rx.size(); }
+  virtual int read() {
     if (rx.empty()) return -1;
     int b = rx.front();
     rx.pop_front();
     return b;
   }
-  size_t write(uint8_t b) {
+  virtual int peek() { return rx.empty() ? -1 : rx.front(); }
+  virtual void flush() {}
+  virtual size_t write(uint8_t b) {
     tx.push_back(b);
     return 1;
   }
-  size_t write(const uint8_t* p, size_t n) {
+  virtual size_t write(const uint8_t* p, size_t n) {
     tx.insert(tx.end(), p, p + n);
     return n;
   }

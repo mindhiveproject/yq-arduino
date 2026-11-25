@@ -46,11 +46,18 @@
 #define YQ_BLE_RX_BUFFER 512
 #endif
 
+// The largest ATT MTU to accept. The app's computer proposes one and the link uses
+// the smaller of the two, so a bigger one means fewer notifications per frame.
+#ifndef YQ_BLE_MTU
+#define YQ_BLE_MTU 247
+#endif
+
 class YQBleStream : public Stream, private BLEServerCallbacks, private BLECharacteristicCallbacks {
  public:
   // Starts advertising the service under `deviceName`. Call once, from setup().
   void begin(const char* deviceName) {
     BLEDevice::init(deviceName);
+    BLEDevice::setMTU(YQ_BLE_MTU);
     _server = BLEDevice::createServer();
     _server->setCallbacks(this);
 
@@ -73,8 +80,8 @@ class YQBleStream : public Stream, private BLEServerCallbacks, private BLECharac
   // True while an app is connected.
   bool connected() const { return _connected; }
 
-  // Bytes per notification. 20 is safe on every link. After the app has
-  // negotiated a larger ATT MTU, set this to (MTU - 3) for more throughput.
+  // Limits the bytes per notification, 20 at the least. Each one already fits
+  // the MTU the link negotiated, so this is rarely needed.
   void setChunkSize(uint16_t bytes) { _chunk = bytes < 20 ? 20 : bytes; }
 
   // Milliseconds to wait between notifications. Raise it if frames go missing
@@ -99,8 +106,12 @@ class YQBleStream : public Stream, private BLEServerCallbacks, private BLECharac
   size_t write(uint8_t b) override { return write(&b, 1); }
   size_t write(const uint8_t* data, size_t size) override {
     if (!_connected || !_tx) return size;  // nobody listening; drop
+    // The MTU can change just after connecting, so it is read for every write.
+    const uint16_t mtu = _server->getPeerMTU(_server->getConnId());
+    const uint16_t room = mtu > 23 ? mtu - 3 : 20;  // 0 from the stack means no answer yet
+    const size_t chunk = room < _chunk ? room : _chunk;
     for (size_t sent = 0; sent < size;) {
-      const size_t n = (size - sent) < _chunk ? (size - sent) : _chunk;
+      const size_t n = (size - sent) < chunk ? (size - sent) : chunk;
       _tx->setValue(const_cast<uint8_t*>(data) + sent, n);
       _tx->notify();
       sent += n;
@@ -131,7 +142,7 @@ class YQBleStream : public Stream, private BLEServerCallbacks, private BLECharac
   BLEServer* _server = nullptr;
   BLECharacteristic* _tx = nullptr;
   volatile bool _connected = false;
-  uint16_t _chunk = 20, _gap = 0;
+  uint16_t _chunk = 512, _gap = 0;
   uint8_t _buf[YQ_BLE_RX_BUFFER];
   volatile uint16_t _head = 0, _tail = 0;
 };

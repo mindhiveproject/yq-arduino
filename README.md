@@ -29,7 +29,7 @@ void loop() {
 On the other end, in a Chromium browser on HTTPS or localhost, from a click handler:
 
 ```ts
-import { ArduinoReceiver, SerialTransport } from "yq-data";
+import { ArduinoReceiver, SerialTransport } from "@mindhive_science/yq-data";
 
 const transport = await SerialTransport.request({ baudRate: 115200 });  // shows the port picker
 const board = new ArduinoReceiver(transport);
@@ -151,14 +151,16 @@ The library only needs a `Stream&`, so the link is whatever you hand it:
 |---|---|---|---|
 | USB serial | all | `Serial` | `SerialTransport`. Opening the port resets an Uno and most ESP32 boards; the app retries for 5 s to cover the reboot. |
 | Classic Bluetooth module (HC-05, HC-06) | Uno, Nano, Mega, … | `SoftwareSerial` or `Serial1` | `SerialTransport`, once the module is paired with the computer (Chrome 117 or later, on desktop). Don't pass USB `filters`, which hide it. See [ClassicBluetooth](examples/ClassicBluetooth/ClassicBluetooth.ino). Not tested on hardware. |
-| Bluetooth Low Energy | ESP32 | `YQBleStream` from `<YQBle.h>` | Not supported by the app yet. See [Esp32Ble](examples/Esp32Ble/Esp32Ble.ino). |
-| BLE serial module (HM-10, Bluefruit) | Uno, Nano, Mega, … | `SoftwareSerial` or `Serial1` | Not supported by the app yet. |
+| Bluetooth Low Energy | ESP32 | `YQBleStream` from `<YQBle.h>` | `BluetoothTransport`, in Chrome or Edge. See [Esp32Ble](examples/Esp32Ble/Esp32Ble.ino). Not tested on hardware. |
+| BLE serial module (HM-10, Bluefruit) | Uno, Nano, Mega, … | `SoftwareSerial` or `Serial1` | `BluetoothTransport`. A Bluefruit needs no options. An HM-10 needs `{ service: 0xffe0, rx: 0xffe1, tx: 0xffe1 }`. Not tested on hardware. |
 
 On an ESP32, use USB or BLE. Its built-in classic Bluetooth is deprecated in the ESP32 Arduino core, and the S3 and C3 don't have it at all. The protocol would also run over Wi-Fi, but the app has no transport for that yet.
 
 ### Bluetooth Low Energy (ESP32)
 
-`YQBleStream` uses the BLE library that ships with the ESP32 core. It sends 20 bytes per notification, which works everywhere but is slow. Once the app has negotiated a larger MTU, `ble.setChunkSize(mtu - 3)` speeds it up. Frames may be split across notifications, and the app's transport reassembles them.
+`YQBleStream` uses the BLE library that ships with the ESP32 core. Each notification fills whatever MTU the link negotiated, which is up to the computer and starts at 20 bytes. A web page can't set the MTU, so there is nothing to configure. Frames may be split across notifications, and the app's transport reassembles them.
+
+The chooser in the app lists every device on the Nordic UART Service, which other products use too, so the name you give `ble.begin()` is how you find your board. If notifications go missing when sending a lot of data, `ble.setNotifyGap(ms)` slows them down.
 
 ## Examples
 
@@ -208,8 +210,12 @@ On an Uno with the defaults the library uses about 500 bytes of RAM (plus any st
 
 ## Status
 
-This is an early release (0.1.0). It has been checked in desktop simulation against YouQuantified's receiver, and every example compiles for an Uno and for an ESP32, but it has not yet been run on physical boards. Bluetooth Low Energy also waits on support in the app. Bug reports are welcome.
+This is an early release (0.1.0). It has been checked in desktop simulation against YouQuantified's receiver, and every example compiles for an Uno and for an ESP32, but it has not yet been run on physical boards. Bug reports are welcome.
 
 ## Under the hood
 
-The library implements version 1 of the `yq-arduino` protocol, specified in [yq-data's `docs/arduino-protocol.md`](https://github.com/mindhiveproject/yq-data/blob/main/docs/arduino-protocol.md): MessagePack messages, CRC-16 and COBS framing over a byte stream. If you work on the library itself, see [test/README.md](test/README.md) for the tests.
+The library implements version 1 of the `yq-arduino` protocol: MessagePack messages, CRC-16 and COBS framing over a byte stream. The app's side is described in [yq-data's microcontrollers guide](https://github.com/mindhiveproject/yq-data/blob/main/docs/microcontrollers.md), and [`protocol/vectors.json`](protocol/vectors.json) pins the exact bytes. If you work on the library itself, see [test/README.md](test/README.md) for the tests.
+
+## License
+
+UNLICENSED. Copyright (c) 2026 MindHive; all rights reserved. See [LICENSE](LICENSE).

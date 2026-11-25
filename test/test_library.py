@@ -46,6 +46,12 @@ def setUpModule():
         subprocess.run(cmd, check=True)
         BINARIES[name] = out
 
+    out = os.path.join(BUILD, "harness-ble")
+    subprocess.run([cxx, "-std=c++11", "-Wall", "-Wextra", "-Werror", "-DESP32", "-I" + os.path.join(ROOT, "test", "mock"),
+                    "-I" + os.path.join(ROOT, "src"), os.path.join(ROOT, "test", "ble_harness.cpp"),
+                    os.path.join(ROOT, "src", "YQ.cpp"), "-o", out], check=True)
+    BINARIES["ble"] = out
+
 
 def tearDownModule():
     shutil.rmtree(BUILD, ignore_errors=True)
@@ -569,18 +575,181 @@ class Sinks(unittest.TestCase):
         self.assertEqual(d.state(), (False, 1))
 
 
+class BleBoard:
+    """A running BLE harness: the Esp32Ble sketch on a mock radio."""
+
+    def __init__(self, test):
+        self.p = subprocess.Popen([BINARIES["ble"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                                  bufsize=1)
+        test.addCleanup(self.close)
+        self.cmd("begin")
+
+    close = Board.close
+    cmd = Board.cmd
+
+    def connect(self, mtu=23):
+        self.cmd("connect")
+        self.cmd("mtu %d" % mtu)
+        self.loop()
+
+    def loop(self):
+        self.cmd("loop")
+
+    def write(self, wire):
+        self.cmd("write " + wire.hex())
+        self.loop()
+
+    def send(self, msg):
+        self.write(ref.frame(msg))
+
+    def notes(self):
+        """The notifications sent since the last call, one bytes object each."""
+        return [bytes.fromhex(h) for h in self.cmd("notes").split()[1:]]
+
+    def state_dropped(self):
+        return int(self.cmd("state").split()[2])
+
+    def start(self):
+        self.send([4, 1])
+        self.notes()
+        self.send([5])
+
+
+def decoded(wire):
+    return [ref.unframe(p + b"\x00") for p in wire.split(b"\x00") if p]
+
+
+class BleStream(unittest.TestCase):
+    """YQBleStream on a mock of the ESP32 core's BLE library."""
+
+    def wave(self, board):
+        """A 188-byte frame on the wire, as the notifications that carried it."""
+        for i in range(30):
+            self.assertEqual(board.cmd("push wave %d %d %d" % (i, i, i)), "push 1")
+        return board.notes()
+
+    def test_advertises_the_nordic_uart_service_and_accepts_a_large_mtu(self):
+        board = BleBoard(self)
+        info = dict(kv.split("=") for kv in board.cmd("info").split()[1:])
+        self.assertEqual(info["service"], "6E400001-B5A3-F393-E0A9-E50E24DCCA9E")
+        self.assertEqual(info["advertising"], "1")
+        self.assertEqual(info["localmtu"], "247")
+        self.assertEqual(info["rxprops"], "write,nr")
+        self.assertEqual(info["txprops"], "notify")
+
+    def test_nothing_is_sent_with_nobody_connected(self):
+        board = BleBoard(self)
+        board.cmd("write " + ref.frame([4, 1]).hex())
+        board.cmd("poll")
+        self.assertEqual(board.notes(), [])
+
+    def test_a_frame_written_in_pieces_is_heard(self):
+        board = BleBoard(self)
+        board.connect()
+        for byte in ref.frame([4, 1]):
+            board.write(bytes([byte]))
+        messages = decoded(b"".join(board.notes()))
+        self.assertEqual(messages[0][0], 1)
+        self.assertEqual([m[0] for m in messages[1:]], [2, 2, 2])
+
+    def test_notifications_stay_at_20_bytes_on_the_smallest_mtu(self):
+        board = BleBoard(self)
+        board.connect(mtu=23)
+        board.start()
+        notes = self.wave(board)
+        self.assertEqual(max(map(len, notes)), 20)
+        self.assertEqual(len(decoded(b"".join(notes))), 1)
+        self.assertEqual(board.cmd("truncated"), "truncated 0")
+
+    def test_notifications_follow_a_negotiated_mtu(self):
+        for mtu, expected in ((185, 2), (247, 1)):
+            with self.subTest(mtu=mtu):
+                board = BleBoard(self)
+                board.connect(mtu=mtu)
+                board.start()
+                notes = self.wave(board)
+                self.assertEqual(len(notes), expected)
+                self.assertLessEqual(max(map(len, notes)), mtu - 3)
+                self.assertEqual(len(decoded(b"".join(notes))), 1)
+                self.assertEqual(board.cmd("truncated"), "truncated 0")
+
+    def test_an_mtu_that_changes_after_connecting_is_picked_up(self):
+        board = BleBoard(self)
+        board.connect(mtu=23)
+        board.start()
+        self.assertEqual(max(map(len, self.wave(board))), 20)
+        board.cmd("mtu 100")
+        self.assertEqual(max(map(len, self.wave(board))), 97)
+
+    def test_an_mtu_the_stack_does_not_know_falls_back_to_20(self):
+        board = BleBoard(self)
+        board.connect(mtu=0)  # NimBLE's answer for a connection it has no record of
+        board.start()
+        notes = self.wave(board)
+        self.assertEqual(max(map(len, notes)), 20)
+        self.assertEqual(len(notes), 10)  # a value cut off at 20 would be just the one
+        self.assertEqual(board.cmd("truncated"), "truncated 0")
+
+    def test_set_chunk_size_limits_but_cannot_overflow_the_mtu(self):
+        board = BleBoard(self)
+        board.connect(mtu=185)
+        board.start()
+        board.cmd("chunk 50")
+        self.assertEqual(max(map(len, self.wave(board))), 50)
+        board.cmd("chunk 500")
+        self.assertEqual(max(map(len, self.wave(board))), 182)
+        board.cmd("chunk 1")
+        self.assertEqual(max(map(len, self.wave(board))), 20)
+
+    def test_set_notify_gap_waits_between_notifications(self):
+        board = BleBoard(self)
+        board.connect()
+        board.start()
+        board.cmd("gap 5")
+        before = int(board.cmd("now").split()[1])
+        notes = self.wave(board)
+        self.assertEqual(int(board.cmd("now").split()[1]) - before, 5 * len(notes))
+
+    def test_losing_the_app_returns_to_idle_and_advertises_again(self):
+        board = BleBoard(self)
+        board.connect()
+        board.start()
+        self.assertEqual(board.cmd("state").split()[1], "1")
+        board.cmd("disconnect")
+        board.loop()
+        self.assertEqual(board.cmd("state").split()[1], "0")
+        self.assertIn("advertising=1", board.cmd("info"))
+
+    def test_a_full_receive_buffer_costs_a_frame_and_then_recovers(self):
+        board = BleBoard(self)
+        board.connect()
+        board.cmd("write " + (b"\x55" * 600 + b"\x00").hex())  # more than YQ_BLE_RX_BUFFER, unread
+        board.loop()
+        self.assertEqual(board.notes(), [])
+
+        # The delimiter did not fit, so the next frame is lost with the torn one and
+        # counted. That is why the app repeats hello. The one after that is heard.
+        board.send([4, 1])
+        self.assertEqual(board.notes(), [])
+        self.assertEqual(board.state_dropped(), 1)
+        board.send([4, 1])
+        self.assertEqual(decoded(b"".join(board.notes()))[0][0], 1)
+
+
 @unittest.skipUnless(os.path.exists(os.path.join(YQ_DATA, "node_modules", ".bin", "esbuild")),
                      "needs a yq-data checkout with npm install run; set YQ_DATA if it is not next to this repo")
 class AgainstTheApp(unittest.TestCase):
-    """yq-data's real ArduinoReceiver and SerialTransport, driving the compiled library."""
+    """yq-data's real receiver and transports, driving the compiled library."""
 
     def test_app(self):
         bundle = os.path.join(BUILD, "app_e2e.js")
         subprocess.run([os.path.join(YQ_DATA, "node_modules", ".bin", "esbuild"), os.path.join(ROOT, "test", "app_e2e.ts"),
                         "--bundle", "--platform=node", "--format=cjs", "--log-level=warning",
                         "--alias:yq-data=" + os.path.abspath(YQ_DATA), "--outfile=" + bundle], check=True)
-        run = subprocess.run(["node", bundle, BINARIES["full"], BINARIES["avr"]], capture_output=True, text=True,
+        run = subprocess.run(["node", bundle, BINARIES["full"], BINARIES["avr"], BINARIES["ble"]], capture_output=True, text=True,
                              timeout=120)
+        # Results print as they finish, so a run that died would otherwise look clean.
+        self.assertEqual(run.returncode, 0, run.stderr)
         results = [json.loads(line) for line in run.stdout.splitlines() if line.startswith("{")]
         self.assertTrue(results, run.stdout + run.stderr)
         for r in results:

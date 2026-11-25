@@ -25,7 +25,7 @@ jobs:
       - name: Build ZIP
         run: |
           mkdir YouQuantified
-          cp -r src examples keywords.txt library.properties README.md YouQuantified/
+          cp -r src examples keywords.txt library.properties README.md LICENSE YouQuantified/
           zip -r "YouQuantified-${GITHUB_REF_NAME#v}.zip" YouQuantified
       - name: Publish release
         env:

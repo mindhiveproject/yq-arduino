@@ -11,7 +11,8 @@ This compiles the library for the desktop against a mock Arduino core and drives
 
 - every byte against `protocol/vectors.json`, and that the copy matches yq-data's;
 - everything else against [an independent encoder](reference.py) that uses the `msgpack` package;
-- the library against yq-data's real `ArduinoReceiver` and `SerialTransport`, in [`app_e2e.ts`](app_e2e.ts), with only the serial port replaced.
+- `YQBleStream`, compiled against a mock of the ESP32 core's BLE library in [`mock/`](mock/) and driven through [`ble_harness.cpp`](ble_harness.cpp);
+- the library against yq-data's real `ArduinoReceiver`, `SerialTransport` and `BluetoothTransport`, in [`app_e2e.ts`](app_e2e.ts), with only the serial port and the radio replaced.
 
 The yq-data checks look for a checkout next to this repository, or at `$YQ_DATA`, with `npm install` run. Without one they are skipped. CI does the same on every push.
 
