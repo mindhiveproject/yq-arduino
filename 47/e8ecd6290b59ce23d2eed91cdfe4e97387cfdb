@@ -1,0 +1,65 @@
+docs/troubleshooting.md
+  s_3efb2eb7af8bda::t_763eb687a69618 1-6,8,10-11
+  s_3efb2eb7af8bda::t_051563140a0041 9
+  s_3efb2eb7af8bda::t_0400666a5c0639 7
+examples/Actuator/Actuator.ino
+  s_3efb2eb7af8bda::t_e0559d15c54999 17
+docs/sensors.md
+  s_3efb2eb7af8bda::t_0400666a5c0639 1-2,4-71
+  s_3efb2eb7af8bda::t_98d5ab98141ac1 3
+docs/actuators.md
+  s_3efb2eb7af8bda::t_0400666a5c0639 1-2,4-15,17-18,20
+  s_3efb2eb7af8bda::t_98d5ab98141ac1 3,16,19,21-22
+docs/connecting.md
+  s_3efb2eb7af8bda::t_c78bd56dac7002 1-35,45-46,48-76,78-85
+  s_3efb2eb7af8bda::t_8eb42184476c71 36-44,47
+  s_3efb2eb7af8bda::t_b47fe2efeba416 77
+examples/Esp32Ble/Esp32Ble.ino
+  s_3efb2eb7af8bda::t_e0559d15c54999 17-18
+keywords.txt
+  s_3efb2eb7af8bda::t_b3f063e306d1c9 3-4,10-11
+docs/reference.md
+  s_3efb2eb7af8bda::t_0400666a5c0639 9-10,36-37
+  s_3efb2eb7af8bda::t_70b9fc4dcd370f 1-8,11-35,38-41
+src/YQ.h
+  s_3efb2eb7af8bda::t_e0559d15c54999 9,65,145,147,151,158,166,188,190,219-222,249,257
+  s_3efb2eb7af8bda::t_b6f02ad6cccb7d 33,42-43,73,78,80,86,234,237
+  s_3efb2eb7af8bda::t_b3f063e306d1c9 144,187
+test/ble_harness.cpp
+  s_3efb2eb7af8bda::t_e0559d15c54999 20,22-23,101,104
+src/YQ.cpp
+  s_3efb2eb7af8bda::t_b3f063e306d1c9 15,216,432
+  s_3efb2eb7af8bda::t_e0559d15c54999 102,104,111,176,181,213,359,394,396,402,413,419,421,437
+  s_3efb2eb7af8bda::t_b6f02ad6cccb7d 13,298,307,314
+test/harness.cpp
+  s_3efb2eb7af8bda::t_b6f02ad6cccb7d 106,111
+  s_3efb2eb7af8bda::t_e0559d15c54999 20-21,45,50-51,57,60-63,69,75,80,85-86,89-91,98,103,108,113,119,124,155,158,162,170,173,176
+test/app_e2e.ts
+  s_3efb2eb7af8bda::t_c72faa81207143 309,322,341
+test/test_library.py
+  s_3efb2eb7af8bda::t_b6f02ad6cccb7d 543
+  s_3efb2eb7af8bda::t_c72faa81207143 310,347,351,354,358,436,510,542,548,553,563
+examples/Sensor/Sensor.ino
+  s_3efb2eb7af8bda::t_e0559d15c54999 28,31
+examples/ClassicBluetooth/ClassicBluetooth.ino
+  s_3efb2eb7af8bda::t_e0559d15c54999 21
+README.md
+  s_3efb2eb7af8bda::t_7624a088c5cd36 3,5-7,31,36,38,45,47-48,68,84,96-99,101,114,118-121,123,125-127,133,135
+  s_3efb2eb7af8bda::t_0400666a5c0639 17,46,50,52,58,61,65,70,73,75,77,80,88,110,116-117
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "47e8ecd6290b59ce23d2eed91cdfe4e97387cfdb",
+  "prompts": {},
+  "sessions": {
+    "s_3efb2eb7af8bda": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d9e7c375-d51b-49ea-a65b-ebf6e386e6c8",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "esromerog <esromerog@gmail.com>"
+    }
+  }
+}
