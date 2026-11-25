@@ -1,0 +1,25 @@
+LICENSE
+  s_3efb2eb7af8bda::t_1a6dfe0995190b 1-7
+.github/workflows/release.yml
+  s_3efb2eb7af8bda::t_61b6c5d1925c17 28
+README.md
+  s_3efb2eb7af8bda::t_11952dbf983587 217-221
+  s_3efb2eb7af8bda::t_ed6cba69e1a5c6 32
+  s_3efb2eb7af8bda::t_19368ba8ea79a6 154-155,161-163,213
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "91bd71675d1bba352fa54a31c5522627cf7ff553",
+  "prompts": {},
+  "sessions": {
+    "s_3efb2eb7af8bda": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d9e7c375-d51b-49ea-a65b-ebf6e386e6c8",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "esromerog <esromerog@gmail.com>"
+    }
+  }
+}
