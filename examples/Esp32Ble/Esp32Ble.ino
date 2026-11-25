@@ -14,8 +14,8 @@ YQBleStream ble;
 YQBoard yq(ble, "esp32-1");
 
 // 12-bit ADC reading 0..3.3 V.
-YQSource sensor = yq.source("sensor", YQ_UINT16).rate(100).scale(3.3f / 4095).unit("V");
-YQSink led = yq.sink("led", YQ_UINT8);
+YQSensor sensor = yq.sensor("sensor", YQ_UINT16).rate(100).scale(3.3f / 4095).unit("V");
+YQActuator led = yq.actuator("led", YQ_UINT8);
 
 uint32_t lastSample = 0;
 

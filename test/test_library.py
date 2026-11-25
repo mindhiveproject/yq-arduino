@@ -307,7 +307,7 @@ class Session(unittest.TestCase):
     def test_maximum_size_frame_is_accepted_when_it_fits(self):
         d = Board(self, "full", "io")
         d.feed(vector("data: maximum payload"))
-        self.assertEqual(d.state()[1], 0)  # queued on the led sink
+        self.assertEqual(d.state()[1], 0)  # queued on the led actuator
         self.assertEqual(d.cmd("avail led"), "avail 240")
 
     def test_frame_of_exactly_mf_bytes_is_accepted_and_one_more_is_not(self):
@@ -344,18 +344,18 @@ class Descriptors(unittest.TestCase):
     def test_streams_arrive_in_index_order(self):
         self.assertEqual([m[1]["i"] for m in self.msgs[1:]], [0, 1, 2, 3, 4])
 
-    def test_multichannel_source(self):
+    def test_multichannel_sensor(self):
         self.assertEqual(self.msgs[1], [2, {"i": 0, "n": "acc", "m": "accelerometer", "c": 3, "r": 100, "f": 0,
                                             "k": 0.5, "o": -1.0, "l": ["x", "y", "z"], "u": "g"}])
 
-    def test_sink(self):
+    def test_actuator(self):
         self.assertEqual(self.msgs[2], [2, {"i": 1, "n": "led", "m": "unknown", "d": 1, "c": 1, "f": 3}])
 
-    def test_categorical_source_is_irregular(self):
+    def test_categorical_sensor_is_irregular(self):
         self.assertEqual(self.msgs[3], [2, {"i": 2, "n": "btn", "m": "event_marker", "c": 1, "f": 3,
                                             "q": ["released", "pressed"]}])
 
-    def test_sink_with_calibration(self):
+    def test_actuator_with_calibration(self):
         s = self.msgs[4][1]
         self.assertEqual((s["d"], s["f"], s["o"]), (1, 0, 90.0))
         self.assertAlmostEqual(s["k"], 0.1, places=7)
@@ -433,7 +433,7 @@ class Descriptors(unittest.TestCase):
         self.assertEqual(d.out(), [])  # stays silent rather than send a broken descriptor
 
 
-class Sources(unittest.TestCase):
+class Sensors(unittest.TestCase):
     def test_default_chunk_is_about_50ms(self):
         d = Board(self, "full", "io")
         d.start()
@@ -507,7 +507,7 @@ class Sources(unittest.TestCase):
                     self.assertEqual(len(data_samples(ref.unframe(p + b"\x00"))), per_frame)
 
 
-class Sinks(unittest.TestCase):
+class Actuators(unittest.TestCase):
     def test_values_arrive_in_order_and_empty_reads_zero(self):
         d = Board(self, "full", "io")
         d.send([3, 1, 0, bytes([10, 20, 30])])
@@ -539,18 +539,18 @@ class Sinks(unittest.TestCase):
         d.send([3, 0, 0, bytes([1, 2, 3, 4])])
         self.assertEqual(d.cmd("avail rgb"), "avail 3")
 
-    def test_sink_too_wide_for_its_queue_ignores_data(self):
-        d = Board(self, "avr", "widesink")
+    def test_actuator_too_wide_for_its_queue_ignores_data(self):
+        d = Board(self, "avr", "wideactuator")
         self.assertEqual(d.cmd("begin"), "begin 0")
         d.send([3, 0, 0, bytes(40)])
         self.assertEqual(d.cmd("avail w"), "avail 0")
 
-    def test_odd_trailing_byte_of_a_16_bit_sink_is_ignored(self):
+    def test_odd_trailing_byte_of_a_16_bit_actuator_is_ignored(self):
         d = Board(self, "full", "io")
         d.send([3, 3, 0, bytes([1, 0, 9])])
         self.assertEqual(d.cmd("avail servo"), "avail 1")
 
-    def test_data_for_sources_and_unknown_streams_is_ignored(self):
+    def test_data_for_sensors_and_unknown_streams_is_ignored(self):
         d = Board(self, "full", "io")
         d.send([3, 0, 0, bytes(6)])
         d.send([3, 2, 0, bytes([1])])
@@ -560,7 +560,7 @@ class Sinks(unittest.TestCase):
         self.assertEqual(d.out(), [])
         self.assertEqual(d.cmd("avail led"), "avail 0")
 
-    def test_sinks_work_before_start_and_survive_start_and_stop(self):
+    def test_actuators_work_before_start_and_survive_start_and_stop(self):
         d = Board(self, "full", "io")
         d.send([3, 1, 0, bytes([5])])
         d.send([5])

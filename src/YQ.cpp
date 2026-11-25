@@ -10,9 +10,9 @@ uint8_t valueSize(uint8_t format) { return format <= YQ_UINT16 ? 2 : 1; }
 // Wide: 255 channels of int16 is 510 bytes.
 uint16_t sampleSize(const yqi::StreamState& s) { return valueSize(s.format) * s.channels; }
 
-// A sink's queue holds whole samples, so dropping one keeps the channels in
+// An actuator's queue holds whole samples, so dropping one keeps the channels in
 // step and no value ever wraps around the end. 0 if not even one sample fits.
-uint8_t sinkCapacity(const yqi::StreamState& s) {
+uint8_t actuatorCapacity(const yqi::StreamState& s) {
   const uint16_t sample = sampleSize(s);
   return (uint8_t)((YQ_STREAM_BUFFER / sample) * sample);
 }
@@ -99,16 +99,16 @@ void YQBoard::idle() {
   }
 }
 
-void YQBoard::clearSources() {
+void YQBoard::clearSensors() {
   for (uint8_t i = 0; i < _n; i++) {
-    if (_streams[i].direction == yqi::SOURCE) _streams[i].fill = 0;
+    if (_streams[i].direction == yqi::SENSOR) _streams[i].fill = 0;
   }
 }
 
 void YQBoard::flush() {
   for (uint8_t i = 0; i < _n; i++) {
     yqi::StreamState& s = _streams[i];
-    if (s.direction != yqi::SOURCE || !_streaming) continue;
+    if (s.direction != yqi::SENSOR || !_streaming) continue;
     const uint8_t whole = s.fill / sampleSize(s);
     if (whole) emit(s, whole);
   }
@@ -173,12 +173,12 @@ void YQBoard::dispatch(const uint8_t* body, size_t len) {
       break;
     case kStart:
       // Start from empty buffers so the first frame's timestamp is fresh.
-      clearSources();
+      clearSensors();
       _streaming = true;
       break;
     case kStop:
       _streaming = false;
-      clearSources();
+      clearSensors();
       break;
     case kPing: {
       uint32_t seq;
@@ -210,10 +210,10 @@ void YQBoard::onData(yqi::Reader& r, uint8_t count) {
     _dropped++;
     return;
   }
-  if (idx >= _n || _streams[idx].direction != yqi::SINK) return;
+  if (idx >= _n || _streams[idx].direction != yqi::ACTUATOR) return;
   yqi::StreamState& s = _streams[idx];
 
-  const uint8_t cap = sinkCapacity(s);
+  const uint8_t cap = actuatorCapacity(s);
   if (cap == 0) return;  // begin() reported this stream as not fitting
 
   const uint8_t vs = valueSize(s.format);
@@ -295,7 +295,7 @@ size_t YQBoard::buildBoard(uint8_t level) {
 // Writes one `stream` message at _tx + 1 and returns its length, or 0 if it
 // does not fit. level 0 = everything, 1 = no labels, 2 = no labels or unit.
 size_t YQBoard::buildStream(const yqi::StreamState& s, uint8_t level) {
-  const bool sink = s.direction == yqi::SINK;
+  const bool actuator = s.direction == yqi::ACTUATOR;
   const bool hasLabels = level == 0 && s.labels && s.nLabels;
   const bool hasUnit = level <= 1 && !s.unit.empty();
   const bool hasCats = s.categories && s.nCategories;
@@ -304,14 +304,14 @@ size_t YQBoard::buildStream(const yqi::StreamState& s, uint8_t level) {
   yqi::Writer w(_tx + 1, YQ_MAX_FRAME - 2);
   w.array(2);
   w.raw(kStream);
-  w.map(3 + sink + 1 + hasRate + 1 + (s.k != 1.0f) + (s.o != 0.0f) + hasLabels + hasUnit + hasCats);
+  w.map(3 + actuator + 1 + hasRate + 1 + (s.k != 1.0f) + (s.o != 0.0f) + hasLabels + hasUnit + hasCats);
   key(w, "i");
   w.uint(s.index);
   key(w, "n");
   w.str(s.name, true);
   key(w, "m");
   w.str(s.modality.empty() ? yqi::Str("unknown") : s.modality);
-  if (sink) {
+  if (actuator) {
     key(w, "d");
     w.uint(1);
   }
@@ -356,7 +356,7 @@ uint8_t YQBoard::chunkSamples(const yqi::StreamState& s) const {
 }
 
 bool YQBoard::pushRaw(yqi::StreamState& s, int32_t v) {
-  if (!_streaming || s.direction != yqi::SOURCE || s.maxSamples == 0) return false;
+  if (!_streaming || s.direction != yqi::SENSOR || s.maxSamples == 0) return false;
   if (s.fill == 0) s.t0 = now();
 
   v = clampRaw(s.format, v);
@@ -391,15 +391,15 @@ void YQBoard::emit(yqi::StreamState& s, uint8_t samples) {
 // ---------------------------------------------------------------------------
 // Handles
 
-bool YQSource::push(int32_t raw) { return _s && _s->board->pushRaw(*_s, raw); }
+bool YQSensor::push(int32_t raw) { return _s && _s->board->pushRaw(*_s, raw); }
 
-bool YQSource::push(const int32_t* values, uint8_t n) {
+bool YQSensor::push(const int32_t* values, uint8_t n) {
   bool ok = true;
   for (uint8_t i = 0; i < n; i++) ok = push(values[i]) && ok;
   return ok;
 }
 
-bool YQSource::pushValue(float v) {
+bool YQSensor::pushValue(float v) {
   if (!_s) return false;
   float lo, hi;
   clampRange(_s->format, lo, hi);
@@ -410,15 +410,15 @@ bool YQSource::pushValue(float v) {
   return push((int32_t)(r + (r >= 0 ? 0.5f : -0.5f)));
 }
 
-void YQSource::flush() {
+void YQSensor::flush() {
   if (!_s || !_s->board->_streaming) return;
   const uint8_t whole = _s->fill / sampleSize(*_s);
   if (whole) _s->board->emit(*_s, whole);
 }
 
-uint16_t YQSink::available() const { return _s ? _s->fill / valueSize(_s->format) : 0; }
+uint16_t YQActuator::available() const { return _s ? _s->fill / valueSize(_s->format) : 0; }
 
-int32_t YQSink::read() {
+int32_t YQActuator::read() {
   if (!_s || _s->fill == 0) return 0;
   const uint8_t vs = valueSize(_s->format);
   const uint8_t* p = _s->buf + _s->head;
@@ -429,12 +429,12 @@ int32_t YQSink::read() {
     case YQ_INT8: v = (int8_t)p[0]; break;
     default: v = p[0]; break;
   }
-  _s->head = (_s->head + vs) % sinkCapacity(*_s);
+  _s->head = (_s->head + vs) % actuatorCapacity(*_s);
   _s->fill -= vs;
   return v;
 }
 
-float YQSink::readValue() {
+float YQActuator::readValue() {
   if (!_s) return 0;
   return read() * _s->k + _s->o;
 }
