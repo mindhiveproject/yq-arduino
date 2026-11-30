@@ -1,0 +1,110 @@
+docs/connecting.md
+  s_72de8e966aa7c2::t_d950c113e9a093 73
+test/app_e2e.ts
+  s_49f510bf41d160::t_5db538ad0d363a 315
+  s_49f510bf41d160::t_7befe7ea53c842 266
+test/mock/ble4/radio.h
+  s_72de8e966aa7c2::t_a270e98e1e06aa 26-31
+  s_72de8e966aa7c2::t_07df0e8db3ddd5 1-25,32-68
+docs/sensors.md
+  s_49f510bf41d160::t_e7adf37c479ea1 45,48-63
+  s_49f510bf41d160::t_201e0342487037 87
+  s_49f510bf41d160::t_44a60372624808 27-31
+  s_49f510bf41d160::t_888c1d16fe790c 64
+test/mock/ble4/BLE.h
+  s_72de8e966aa7c2::t_07df0e8db3ddd5 1-216
+test/ble_harness.cpp
+  s_49f510bf41d160::t_1e5bd6c6f031d1 91,97
+  s_72de8e966aa7c2::t_a270e98e1e06aa 4-7,18,52-56,62,65,68-70,86,106,108,110,112,116-120
+docs/reference.md
+  s_49f510bf41d160::t_7ee2b90c09f8d8 39
+test/README.md
+  s_72de8e966aa7c2::t_e10bc8bd8204de 14
+src/YQ.h
+  s_49f510bf41d160::t_e2c5d447d9dcca 181-185,188-189
+  s_49f510bf41d160::t_82d7e59bb6b920 282
+  s_49f510bf41d160::t_1e9e42b5f5c55b 9,12
+  s_49f510bf41d160::t_47c9db85770192 73-75,83-84
+  s_49f510bf41d160::t_3225561e1b47b0 153-157
+.github/workflows/ci.yml
+  s_72de8e966aa7c2::t_395e6a9cef3295 43,52-53,60-73
+test/harness.cpp
+  s_49f510bf41d160::t_fc113009f3540b 162
+  s_49f510bf41d160::t_3e73edf362309d 182
+  s_49f510bf41d160::t_b5b6d515635ab9 133-135
+  s_49f510bf41d160::t_85926422ed1d4f 136
+  s_49f510bf41d160::t_b14b3ec4bee742 153,155-161,163-168,172-181
+keywords.txt
+  s_49f510bf41d160::t_8f7e42dc4aa85b 30
+test/mock/ble3/radio.h
+  s_72de8e966aa7c2::t_07df0e8db3ddd5 1-45
+README.md
+  s_49f510bf41d160::t_01a6a236008158 45,47
+  s_49f510bf41d160::t_d919c75bbc479a 25-26
+  s_49f510bf41d160::t_31df3b0056a4c9 72
+  s_49f510bf41d160::t_582f77660f5972 17
+examples/Sensor/Sensor.ino
+  s_49f510bf41d160::t_20b609b94e089c 26-27
+  s_49f510bf41d160::t_536846d5151afd 44-45
+examples/ClassicBluetooth/ClassicBluetooth.ino
+  s_49f510bf41d160::t_5f47870362c1f6 30
+src/YQ.cpp
+  s_49f510bf41d160::t_07b36fa61de350 41-42,44-49,51-52,58-63
+  s_49f510bf41d160::t_829f11839ba493 459
+  s_49f510bf41d160::t_4409758a109eb1 407
+  s_49f510bf41d160::t_329d49f5d2d67a 106
+  s_49f510bf41d160::t_8a41219a950a54 39-40,43,50,53-57
+  s_49f510bf41d160::t_c33b850531c18a 448
+  s_49f510bf41d160::t_8f8788e692342d 456-458,460-461
+  s_49f510bf41d160::t_8d58e40dc2ce64 125,131-133
+  s_49f510bf41d160::t_ac0dd6621a9659 387-394,397-406,408-423
+test/test_library.py
+  s_72de8e966aa7c2::t_e10bc8bd8204de 49-58,698-699,739-741,750,759,765,774,785,795,803,812,823,833,843,858-867,878
+  s_49f510bf41d160::t_0fa8bce9d0b1f3 522-544,546-626
+  s_49f510bf41d160::t_974e28b372eaaa 512
+  s_49f510bf41d160::t_4dea7c0da4f7af 493-494,500,503
+  s_49f510bf41d160::t_78661747c6a967 461-463,467,471
+  s_49f510bf41d160::t_44098c85b1a2fa 235
+  s_49f510bf41d160::t_57938f068714a1 448,454
+  s_49f510bf41d160::t_3d01d14c50074b 545
+  s_49f510bf41d160::t_fb8de5b777d238 829-830
+  s_49f510bf41d160::t_7b25553300f172 272
+src/YQBle.h
+  s_72de8e966aa7c2::t_1ba23563027b18 18-19,28-35
+  s_72de8e966aa7c2::t_863519c84b74b1 13,16-17,27,36,43,67,69-71,74-76,96-130,161,163,168,176-178,187-199,202-209
+examples/Esp32Ble/Esp32Ble.ino
+  s_49f510bf41d160::t_222476cd2eac08 15
+  s_49f510bf41d160::t_d3ca482fd332fb 32
+test/mock/Arduino.h
+  s_49f510bf41d160::t_1466f850cf3344 25-26,28-31,33,35-39
+  s_72de8e966aa7c2::t_07df0e8db3ddd5 12-17
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ba65aa367ac35b7fc1f764890ddae4988cb70b94",
+  "prompts": {},
+  "humans": {
+    "h_19bb0876386cb1": {
+      "author": "esromerog <esromerog@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_49f510bf41d160": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0df0a6e1-18c6-42c6-9360-79adad945705",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "esromerog <esromerog@gmail.com>"
+    },
+    "s_72de8e966aa7c2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c67ffd8c-bb9b-41b0-b481-1195de1cbb36",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "esromerog <esromerog@gmail.com>"
+    }
+  }
+}
