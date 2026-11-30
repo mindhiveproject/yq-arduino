@@ -130,6 +130,10 @@ static YQBoard* make(const std::string& name) {
 
 int main(int argc, char** argv) {
   YQBoard* board = make(argc > 1 ? argv[1] : "spec");
+  // Set by `step`: push and pushv move the clock on by stepUs after every
+  // stepValues values, as a sketch sampling at a steady rate would.
+  uint32_t stepUs = 0;
+  unsigned stepValues = 1, stepped = 0;
   std::string line;
   while (std::getline(std::cin, line)) {
     std::istringstream in(line);
@@ -146,16 +150,36 @@ int main(int argc, char** argv) {
       std::cout << "ok\n";
     } else if (cmd == "time") {
       in >> mock_millis;
+      mock_micros_part() = 0;
       std::cout << "ok\n";
+    } else if (cmd == "tick") {  // move the clock on, in microseconds
+      uint32_t us;
+      in >> us;
+      mock_advance_us(us);
+      std::cout << "ok\n";
+    } else if (cmd == "step") {  // step <us> [values per step]
+      stepValues = 1;
+      stepped = 0;
+      in >> stepUs >> stepValues;
+      if (stepValues == 0) stepValues = 1;
+      std::cout << "ok\n";
+    } else if (cmd == "ready") {
+      in >> a;
+      std::cout << "ready " << sensors.at(a).ready() << "\n";
     } else if (cmd == "push" || cmd == "pushv") {
       in >> a;
       bool ok = true;
-      if (cmd == "push") {
-        long v;
-        while (in >> v) ok = sensors.at(a).push((int32_t)v) && ok;
-      } else {
-        float v;
-        while (in >> v) ok = sensors.at(a).pushValue(v) && ok;
+      while (true) {
+        if (cmd == "push") {
+          long v;
+          if (!(in >> v)) break;
+          ok = sensors.at(a).push((int32_t)v) && ok;
+        } else {
+          float v;
+          if (!(in >> v)) break;
+          ok = sensors.at(a).pushValue(v) && ok;
+        }
+        if (stepUs && ++stepped % stepValues == 0) mock_advance_us(stepUs);
       }
       std::cout << "push " << ok << "\n";
     } else if (cmd == "flush") {

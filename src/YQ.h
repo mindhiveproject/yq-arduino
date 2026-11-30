@@ -6,10 +6,10 @@
 // BLE adapter in YQBle.h. All buffers are static; nothing is allocated.
 //
 //   YQBoard yq(Serial, "uno-1");
-//   YQSensor pot = yq.sensor("pot", YQ_UINT16).rate(50).scale(5.0f / 1024);
+//   YQSensor pot = yq.sensor("pot", YQ_UINT16).rate(50);
 //
 //   void setup() { Serial.begin(115200); yq.begin(); }
-//   void loop()  { yq.poll(); if (yq.streaming()) pot.push(analogRead(A0)); }
+//   void loop()  { yq.poll(); if (pot.ready()) pot.push(analogRead(A0)); }
 #pragma once
 
 #include <Arduino.h>
@@ -70,7 +70,9 @@ struct StreamState {
   const char* const* labels;
   const char* const* categories;
   float k, o;
-  uint32_t t0;  // sensors: time of the first buffered sample
+  uint32_t t0;      // sensors: time of the first buffered sample
+  uint32_t due;     // sensors with a rate: micros() of the next sample's slot
+  uint32_t period;  // sensors with a rate: microseconds between samples
   uint16_t rate;
   uint8_t index, direction, format, channels;
   uint8_t nLabels, nCategories;
@@ -78,6 +80,8 @@ struct StreamState {
   uint8_t maxSamples;  // sensors: most samples one frame can carry
   uint8_t fill;        // bytes buffered
   uint8_t head;        // actuators: read position in buf
+  uint8_t skip;        // sensors: values left of a sample that came too early
+  bool scheduled;      // sensors: `due` is set
   uint8_t buf[YQ_STREAM_BUFFER];
 };
 
@@ -146,8 +150,11 @@ class YQSensor : public YQStreamConfig<YQSensor> {
  public:
   explicit YQSensor(yqi::StreamState* s = nullptr) : YQStreamConfig<YQSensor>(s) {}
 
-  // Samples per second. Leave it at 0 (the default) for an irregular stream,
-  // such as a button, where every push is sent at once with its own timestamp.
+  // Samples per second, and the library keeps to it: a sample pushed before its
+  // turn is dropped (see ready()), and one pushed a whole period late starts a
+  // new frame, so the app sees the gap instead of squeezed samples. Leave it at
+  // 0 (the default) for an irregular stream, such as a button, where every push
+  // is sent at once with its own timestamp.
   YQSensor& rate(uint16_t hz) {
     if (_s) _s->rate = hz;
     return *this;
@@ -171,9 +178,15 @@ class YQSensor : public YQStreamConfig<YQSensor> {
     return *this;
   }
 
+  // True when a push now would be sent: the app has sent `start` and, for a
+  // stream with a rate, the next sample is due. Read the sensor only then:
+  //   if (pot.ready()) pot.push(analogRead(A0));
+  bool ready() const;
+
   // Adds one value (one channel of the current sample) and sends a frame when
   // the chunk is full. The value is clamped to the format's range. Returns
-  // false, and drops the value, if the app has not sent `start`.
+  // false, and drops the value, if the app has not sent `start`, or if the
+  // stream has a rate and this sample came before its turn.
   bool push(int32_t raw);
   // Pushes n consecutive values.
   bool push(const int32_t* values, uint8_t n);
@@ -266,6 +279,7 @@ class YQBoard {
   void send(size_t bodyLen);
 
   bool pushRaw(yqi::StreamState& s, int32_t v);
+  uint32_t stamp(uint32_t slot) const;
   void emit(yqi::StreamState& s, uint8_t samples);
   uint8_t chunkSamples(const yqi::StreamState& s) const;
 

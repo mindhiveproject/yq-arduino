@@ -20,8 +20,6 @@ SoftwareSerial bluetooth(10, 11);  // RX, TX
 YQBoard yq(bluetooth, "uno-bt");
 YQSensor pot = yq.sensor("pot", YQ_UINT16).rate(10).scale(5.0f / 1023).unit("V");
 
-uint32_t lastSample = 0;
-
 void setup() {
   bluetooth.begin(9600);
   yq.begin();
@@ -29,9 +27,5 @@ void setup() {
 
 void loop() {
   yq.poll();
-
-  if (millis() - lastSample >= 100) {  // 10 Hz
-    lastSample += 100;
-    pot.push(analogRead(A0));
-  }
+  if (pot.ready()) pot.push(analogRead(A0));  // 10 times a second
 }

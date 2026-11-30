@@ -1,7 +1,10 @@
 // Drives YQBleStream from stdin, as the Esp32Ble example would, on the mock radio
 // in test/mock. One line per command, one line of output each.
 //
-//   build: g++ -std=c++11 -DESP32 -Itest/mock -Isrc test/ble_harness.cpp src/YQ.cpp
+// Built once per BLE API the ESP32 core has had: test/mock/ble3 is arduino-esp32
+// 3.x, test/mock/ble4 is 4.x, which also needs -DESP_ARDUINO_VERSION_MAJOR=4.
+//
+//   build: g++ -std=c++11 -DESP32 -Itest/mock -Itest/mock/ble3 -Isrc test/ble_harness.cpp src/YQ.cpp
 //   usage: ble_harness
 
 #include <Arduino.h>
@@ -12,6 +15,7 @@
 
 #include "YQ.h"
 #include "YQBle.h"
+#include "radio.h"
 
 uint32_t mock_millis = 0;
 
@@ -38,23 +42,6 @@ static std::vector<uint8_t> unhex(const std::string& s) {
   return v;
 }
 
-static BLECharacteristic* characteristic(const char* uuid) {
-  for (BLECharacteristic* c : BLEDevice::server()->service->characteristics) {
-    if (c->uuid == uuid) return c;
-  }
-  std::cerr << "no characteristic " << uuid << "\n";
-  exit(2);
-}
-
-static std::string properties(const BLECharacteristic* c) {
-  std::string s;
-  if (c->properties & BLECharacteristic::PROPERTY_WRITE) s += "write,";
-  if (c->properties & BLECharacteristic::PROPERTY_WRITE_NR) s += "nr,";
-  if (c->properties & BLECharacteristic::PROPERTY_NOTIFY) s += "notify,";
-  if (!s.empty()) s.pop_back();
-  return s;
-}
-
 int main() {
   std::string line;
   while (std::getline(std::cin, line)) {
@@ -62,20 +49,25 @@ int main() {
     std::string cmd, a;
     in >> cmd;
     if (cmd == "begin") {  // setup()
-      ble.begin("YQ ESP32");
-      std::cout << "begin " << yq.begin() << "\n";
+      if (!ble.begin("YQ ESP32")) {
+        std::cout << "error begin failed\n";
+      } else {
+        std::cout << "begin " << yq.begin() << "\n";
+      }
     } else if (cmd == "loop") {  // loop(), as in the example
       if (!ble.connected()) yq.idle();
       else yq.poll();
       std::cout << "ok\n";
     } else if (cmd == "connect") {
-      BLEDevice::server()->appConnects();
+      radio::app_connects();
       std::cout << "ok\n";
     } else if (cmd == "disconnect") {
-      BLEDevice::server()->appDisconnects();
+      radio::app_disconnects();
       std::cout << "ok\n";
     } else if (cmd == "mtu") {
-      in >> BLEDevice::server()->mtu;
+      uint16_t n;
+      in >> n;
+      radio::set_peer_mtu(n);
       std::cout << "ok\n";
     } else if (cmd == "chunk") {
       uint16_t n;
@@ -91,17 +83,18 @@ int main() {
       std::cout << "now " << millis() << "\n";
     } else if (cmd == "write") {
       in >> a;
-      characteristic(YQ_BLE_RX_UUID)->writeFromApp(unhex(a));
+      radio::characteristic(YQ_BLE_RX_UUID).write(unhex(a));
       std::cout << "ok\n";
     } else if (cmd == "poll") {
       yq.poll();
       std::cout << "ok\n";
-    } else if (cmd == "push") {
+    } else if (cmd == "push") {  // one sample; the clock then moves on a period
       in >> a;
       YQSensor& sensor = a == "wave" ? wave : pot;
       bool ok = true;
       long v;
       while (in >> v) ok = sensor.push((int32_t)v) && ok;
+      delay(10);  // both sensors run at 100 Hz
       std::cout << "push " << ok << "\n";
     } else if (cmd == "flush") {
       yq.flush();
@@ -110,21 +103,21 @@ int main() {
       in >> a;
       std::cout << "read " << led.read() << "\n";
     } else if (cmd == "notes") {
-      BLECharacteristic* tx = characteristic(YQ_BLE_TX_UUID);
+      radio::Characteristic tx = radio::characteristic(YQ_BLE_TX_UUID);
       std::cout << "notes";
-      for (const std::vector<uint8_t>& note : tx->notes) std::cout << " " << hex(note);
+      for (const std::vector<uint8_t>& note : *tx.notes) std::cout << " " << hex(note);
       std::cout << "\n";
-      tx->notes.clear();
+      tx.notes->clear();
     } else if (cmd == "truncated") {
-      std::cout << "truncated " << characteristic(YQ_BLE_TX_UUID)->truncated << "\n";
+      std::cout << "truncated " << *radio::characteristic(YQ_BLE_TX_UUID).truncated << "\n";
     } else if (cmd == "state") {
       std::cout << "state " << yq.streaming() << " " << yq.dropped() << "\n";
     } else if (cmd == "info") {
-      std::cout << "info service=" << BLEDevice::getAdvertising()->serviceUUID
-                << " advertising=" << BLEDevice::server()->advertising
-                << " localmtu=" << BLEDevice::localMTU()
-                << " rxprops=" << properties(characteristic(YQ_BLE_RX_UUID))
-                << " txprops=" << properties(characteristic(YQ_BLE_TX_UUID)) << "\n";
+      std::cout << "info service=" << radio::advertised_service()
+                << " advertising=" << radio::advertising()
+                << " localmtu=" << radio::local_mtu()
+                << " rxprops=" << radio::characteristic(YQ_BLE_RX_UUID).properties
+                << " txprops=" << radio::characteristic(YQ_BLE_TX_UUID).properties << "\n";
     } else {
       std::cout << "error unknown command\n";
     }

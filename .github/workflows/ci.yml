@@ -40,6 +40,7 @@ jobs:
           compliance: strict
 
   compile:
+    name: compile (${{ matrix.label }})
     # Not ubuntu-latest: arduino/compile-sketches pins Python 3.12.4 exactly, and
     # that build does not exist for Ubuntu 26.04, which ubuntu-latest now points
     # to. Move this back once the action updates its pin.
@@ -48,14 +49,28 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - fqbn: arduino:avr:uno
+          - label: Uno
+            fqbn: arduino:avr:uno
             platform: |
               - name: arduino:avr
             sketches: |
               - examples/Sensor
               - examples/Actuator
               - examples/ClassicBluetooth
-          - fqbn: esp32:esp32:esp32
+          # arduino-esp32 4.0 replaced the BLE library's API, and YQBle.h supports both,
+          # so Esp32Ble is built on the newest 3.x and on the latest release.
+          - label: ESP32 core 3.x
+            fqbn: esp32:esp32:esp32
+            platform: |
+              - name: esp32:esp32
+                version: 3.3.13
+                source-url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+            sketches: |
+              - examples/Sensor
+              - examples/Actuator
+              - examples/Esp32Ble
+          - label: ESP32 core latest
+            fqbn: esp32:esp32:esp32
             platform: |
               - name: esp32:esp32
                 source-url: https://espressif.github.io/arduino-esp32/package_esp32_index.json

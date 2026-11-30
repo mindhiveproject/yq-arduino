@@ -14,7 +14,7 @@ On the board, this streams a potentiometer:
 #include <YQ.h>
 
 YQBoard yq(Serial, "uno-1");
-YQSensor pot = yq.sensor("pot", YQ_UINT16).rate(50).scale(5.0f / 1023).unit("V");
+YQSensor pot = yq.sensor("pot", YQ_UINT16).rate(50);
 
 void setup() {
   Serial.begin(115200);
@@ -22,9 +22,8 @@ void setup() {
 }
 
 void loop() {
-  yq.poll();                      // answers the app
-  pot.push(analogRead(A0));       // ignored until the app starts the stream
-  delay(20);
+  yq.poll();                                    // answers the app
+  if (pot.ready()) pot.push(analogRead(A0));    // 50 times a second, once the app asks
 }
 ```
 
@@ -43,9 +42,9 @@ board.data.subscribe((packet) => console.log(packet.streamID, packet.data));
 What the sketch does:
 
 1. `YQBoard` wraps a serial port and names your board (`"uno-1"`), which the app shows.
-2. `yq.sensor(...)` declares a stream of numbers the board reports to the app: its name, number type, rate, and how to turn raw readings into real units.
+2. `yq.sensor(...)` declares a stream of numbers the board reports to the app: its name, number type and rate.
 3. `yq.begin()` goes in `setup()`, after `Serial.begin()`. `yq.poll()` goes in `loop()` and must run often, so keep long `delay()` calls out of it.
-4. `pot.push(...)` hands the library a reading. Nothing leaves the board until the app asks for data, so it is safe to push all the time.
+4. `pot.ready()` is `true` when the next reading is due: the app has asked for data, and it is time for the next of the 50 readings a second. `pot.push(...)` hands the library that reading. The library keeps the timing, so the loop needs no `delay()`.
 
 A **sensor** reports values from the board to the app: a reading, a button, a battery level. An **actuator** takes values the app sends to the board: an LED, a motor, a buzzer. Both are declared before `yq.begin()`.
 
@@ -70,7 +69,7 @@ const char* const STATES[] = {"released", "pressed"};
 YQSensor button = yq.sensor("button", YQ_UINT8).categories(STATES, 2);
 ```
 
-A stream **with** `.rate(hz)` is steady, like a potentiometer or an accelerometer. A stream **without** one is a series of events, like a button. See [Sensors](https://github.com/mindhiveproject/yq-arduino/blob/main/docs/sensors.md) for number types, scale and offset, channels, modalities and the rest of the settings.
+A stream **with** `.rate(hz)` is steady, like a potentiometer or an accelerometer, and the library keeps it at that rate. A stream **without** one is a series of events, like a button. See [Sensors](https://github.com/mindhiveproject/yq-arduino/blob/main/docs/sensors.md) for number types, scale and offset, channels, modalities and the rest of the settings.
 
 ## Actuators
 

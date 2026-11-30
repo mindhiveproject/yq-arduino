@@ -18,19 +18,18 @@ const uint8_t POT_PIN = A0;
 const uint8_t BUTTON_PIN = 2;
 const float VOLTS_PER_COUNT = 5.0f / 1023;  // 10-bit ADC
 #endif
-const uint16_t SAMPLE_PERIOD_MS = 20;  // 50 Hz
 
 const char* const BUTTON_STATES[] = {"released", "pressed"};
 
 YQBoard yq(Serial, "sensor-1");
 
-// Raw readings are ADC counts; the app multiplies by the scale, so it sees volts.
+// 50 readings a second. Raw readings are ADC counts; the app multiplies by the
+// scale, so it sees volts.
 YQSensor pot = yq.sensor("pot", YQ_UINT16).rate(50).scale(VOLTS_PER_COUNT).unit("V");
 
 // A button is a categorical stream: every change is sent once, with its time.
 YQSensor button = yq.sensor("button", YQ_UINT8).modality("event_marker").categories(BUTTON_STATES, 2);
 
-uint32_t lastSample = 0;
 bool wasPressed = false;
 
 void setup() {
@@ -42,10 +41,8 @@ void setup() {
 void loop() {
   yq.poll();  // answers the app; nothing is sent until it asks
 
-  if (millis() - lastSample >= SAMPLE_PERIOD_MS) {
-    lastSample += SAMPLE_PERIOD_MS;
-    pot.push(analogRead(POT_PIN));  // ignored until the app starts the stream
-  }
+  // True when the next of the 50 readings a second is due.
+  if (pot.ready()) pot.push(analogRead(POT_PIN));
 
   const bool pressed = digitalRead(BUTTON_PIN) == LOW;
   if (pressed != wasPressed) {

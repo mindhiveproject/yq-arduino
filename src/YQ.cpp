@@ -36,6 +36,31 @@ int32_t clampRaw(uint8_t format, int32_t v) {
 
 void key(yqi::Writer& w, const char* k) { w.str(yqi::Str(k)); }
 
+// Where a sample pushed at `t` (micros) falls in a rate stream's schedule,
+// counting it on time up to `slack` microseconds early.
+enum Slot : uint8_t { EARLY, ON_TIME, LATE };
+
+Slot slotAt(const yqi::StreamState& s, uint32_t t, int32_t slack) {
+  if (!s.scheduled) return LATE;  // the first sample sets the schedule
+  const int32_t late = (int32_t)(t - s.due);
+  const int32_t p = (int32_t)s.period;
+  // A push is at most 1.25 periods early, so anything earlier is a pause long
+  // enough for micros() to wrap (about 36 minutes).
+  if (late < -2 * p) return LATE;
+  if (late < -slack) return EARLY;
+  return late >= p ? LATE : ON_TIME;
+}
+
+// push() takes a sample up to a quarter period early, so a sketch that keeps
+// the rate itself with millis(), which ticks unevenly on AVR, loses nothing.
+// ready() waits for the slot itself, so a loop that asks it reads on time.
+int32_t pushSlack(const yqi::StreamState& s) { return (int32_t)(s.period / 4); }
+
+void resetSchedule(yqi::StreamState& s) {
+  s.skip = 0;
+  s.scheduled = false;
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -78,6 +103,7 @@ bool YQBoard::prepare() {
       s.channels = 1;
       s.rate = 0;
     }
+    s.period = s.rate ? 1000000UL / s.rate : 0;
     // [array, type, idx, t (5), bin8 header (2)] around the payload
     uint16_t cap = YQ_MAX_FRAME - 2 - 10;
     if (cap > YQ_STREAM_BUFFER) cap = YQ_STREAM_BUFFER;
@@ -96,12 +122,15 @@ void YQBoard::idle() {
   for (uint8_t i = 0; i < _n; i++) {
     _streams[i].fill = 0;
     _streams[i].head = 0;
+    resetSchedule(_streams[i]);
   }
 }
 
 void YQBoard::clearSensors() {
   for (uint8_t i = 0; i < _n; i++) {
-    if (_streams[i].direction == yqi::SENSOR) _streams[i].fill = 0;
+    if (_streams[i].direction != yqi::SENSOR) continue;
+    _streams[i].fill = 0;
+    resetSchedule(_streams[i]);
   }
 }
 
@@ -355,15 +384,48 @@ uint8_t YQBoard::chunkSamples(const yqi::StreamState& s) const {
   return n > s.maxSamples ? s.maxSamples : (uint8_t)n;
 }
 
+// The board time, in its time unit, of a slot on the micros() schedule. A
+// rate stream is stamped with its slots, not with when the pushes came, so the
+// app sees an even series however much the loop jitters.
+uint32_t YQBoard::stamp(uint32_t slot) const {
+  const int32_t since = (int32_t)(micros() - slot);
+  return now() - (uint32_t)(_unit == YQ_US ? since : since / 1000);
+}
+
 bool YQBoard::pushRaw(yqi::StreamState& s, int32_t v) {
   if (!_streaming || s.direction != yqi::SENSOR || s.maxSamples == 0) return false;
-  if (s.fill == 0) s.t0 = now();
+  if (s.skip) {  // the rest of a sample that came too early
+    s.skip--;
+    return false;
+  }
+
+  const uint16_t sb = sampleSize(s);
+  if (s.fill % sb == 0) {  // the first value of a sample
+    uint32_t t0 = now();
+    if (s.period) {
+      const uint32_t t = micros();
+      const Slot slot = slotAt(s, t, pushSlack(s));
+      if (slot == EARLY) {
+        s.skip = s.channels - 1;
+        return false;
+      }
+      if (slot == LATE) {
+        // A missed slot: what is buffered goes out as it is, and a new frame
+        // starts here, so the app sees the gap.
+        if (s.fill) emit(s, s.fill / sb);
+        s.due = t;
+        s.scheduled = true;
+      }
+      t0 = stamp(s.due);
+      s.due += s.period;
+    }
+    if (s.fill == 0) s.t0 = t0;
+  }
 
   v = clampRaw(s.format, v);
   s.buf[s.fill++] = (uint8_t)(v & 0xFF);
   if (valueSize(s.format) == 2) s.buf[s.fill++] = (uint8_t)((v >> 8) & 0xFF);
 
-  const uint16_t sb = sampleSize(s);
   if (s.fill % sb == 0 && s.fill / sb >= chunkSamples(s)) emit(s, s.fill / sb);
   return true;
 }
@@ -383,13 +445,19 @@ void YQBoard::emit(yqi::StreamState& s, uint8_t samples) {
   const uint8_t rest = s.fill - bytes;
   if (rest) {
     memmove(s.buf, s.buf + bytes, rest);
-    s.t0 = now();
+    s.t0 = s.period ? stamp(s.due - s.period) : now();  // that sample's own slot
   }
   s.fill = rest;
 }
 
 // ---------------------------------------------------------------------------
 // Handles
+
+bool YQSensor::ready() const {
+  if (!_s || !_s->board->_streaming || _s->maxSamples == 0 || _s->skip) return false;
+  if (!_s->period || _s->fill % sampleSize(*_s)) return true;  // irregular, or mid-sample
+  return slotAt(*_s, micros(), 0) != EARLY;
+}
 
 bool YQSensor::push(int32_t raw) { return _s && _s->board->pushRaw(*_s, raw); }
 

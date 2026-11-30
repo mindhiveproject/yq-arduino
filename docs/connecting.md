@@ -70,7 +70,7 @@ void loop() {
 const transport = await BluetoothTransport.request(); // from a click handler
 ```
 
-`YQBleStream` uses the BLE library that ships with the ESP32 core. Each notification fills whatever MTU the link negotiated, which is up to the computer and starts at 20 bytes. A web page can't set the MTU, so there is nothing to configure. Frames may be split across notifications, and the app's transport reassembles them.
+`YQBleStream` uses the BLE library that ships with the ESP32 core, version 3.x or 4.x. (4.0 replaced that library's API; the class works the same on both.) Each notification fills whatever MTU the link negotiated, which is up to the computer and starts at 20 bytes. A web page can't set the MTU, so there is nothing to configure. Frames may be split across notifications, and the app's transport reassembles them.
 
 The chooser in the app lists every device on the Nordic UART Service, which other products use too, so the name you give `ble.begin()` is how you find your board. To narrow the list, pass `{ filters: [{ namePrefix: "YQ" }] }` to `request()`.
 

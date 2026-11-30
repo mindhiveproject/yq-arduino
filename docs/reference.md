@@ -36,6 +36,6 @@ Define these with `-D` build flags, or in PlatformIO's `build_flags`, to trade R
 | `YQ_MAX_STREAMS` | 4 | 8 | Sensors plus actuators. |
 | `YQ_STREAM_BUFFER` | 32 | 240 | Bytes per stream, so the biggest chunk or actuator queue. |
 
-On an Uno with the defaults the library uses about 500 bytes of RAM (plus any strings you pass as plain literals) and 5–6 KB of flash. At 115200 baud an Uno carries roughly 11 kB/s; eight channels at 250 Hz is 4 kB/s.
+On an Uno with the defaults the library uses about 550 bytes of RAM (plus any strings you pass as plain literals) and 6–7 KB of flash. At 115200 baud an Uno carries roughly 11 kB/s; eight channels at 250 Hz is 4 kB/s.
 
 On an ESP32, `YQBleStream` also takes `YQ_BLE_MTU` (the largest ATT MTU to accept, 247 by default) and `YQ_BLE_RX_BUFFER` (bytes buffered from the app, 512 by default).

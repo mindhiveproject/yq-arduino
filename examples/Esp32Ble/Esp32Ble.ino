@@ -8,16 +8,13 @@
 
 const uint8_t SENSOR_PIN = 34;  // an ADC1 pin, input only
 const uint8_t LED_PIN = 2;      // the built-in LED on most dev boards
-const uint16_t SAMPLE_PERIOD_MS = 10;  // 100 Hz
 
 YQBleStream ble;
 YQBoard yq(ble, "esp32-1");
 
-// 12-bit ADC reading 0..3.3 V.
+// 100 readings a second from a 12-bit ADC reading 0..3.3 V.
 YQSensor sensor = yq.sensor("sensor", YQ_UINT16).rate(100).scale(3.3f / 4095).unit("V");
 YQActuator led = yq.actuator("led", YQ_UINT8);
-
-uint32_t lastSample = 0;
 
 void setup() {
   pinMode(LED_PIN, OUTPUT);
@@ -32,10 +29,7 @@ void loop() {
   }
   yq.poll();
 
-  if (millis() - lastSample >= SAMPLE_PERIOD_MS) {
-    lastSample += SAMPLE_PERIOD_MS;
-    sensor.push(analogRead(SENSOR_PIN));
-  }
+  if (sensor.ready()) sensor.push(analogRead(SENSOR_PIN));
 
   while (led.available()) {
     digitalWrite(LED_PIN, led.read() > 0);

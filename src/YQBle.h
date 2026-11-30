@@ -10,11 +10,13 @@
 //   YQBleStream ble;
 //   YQBoard yq(ble, "esp32-1");
 //   ...
-//   void setup() { ble.begin("YQ ESP32"); yq.begin(); }
+//   void setup() { if (!ble.begin("YQ ESP32")) while (true) delay(1000); yq.begin(); }
 //   void loop()  { if (!ble.connected()) { yq.idle(); return; } yq.poll(); ... }
 //
-// Uses the BLE library that ships with the arduino-esp32 core (Bluedroid or
-// NimBLE).
+// Uses the BLE library that ships with the arduino-esp32 core, whichever stack
+// (Bluedroid or NimBLE) it is built on. arduino-esp32 4.0 replaced that library's
+// API, so both are supported: BLEDevice.h (3.x) and BLE.h (4.x) are told apart by the
+// core's version at compile time, and the class below behaves the same on either.
 #pragma once
 
 #if !defined(ESP32)
@@ -22,12 +24,22 @@
 #endif
 
 #include <Arduino.h>
+
+// The core's version picks the API. Probing with __has_include does not work:
+// the BLE library is not on the include path until a #include asks for it.
+#if !defined(ESP_ARDUINO_VERSION_MAJOR)
+#error "Could not tell which arduino-esp32 version this is. Update the ESP32 core."
+#elif ESP_ARDUINO_VERSION_MAJOR >= 4
+#define YQ_BLE_LEGACY 0  // arduino-esp32 4.x
+#include <BLE.h>
+#else
+#define YQ_BLE_LEGACY 1  // arduino-esp32 3.x
 #include <BLEDevice.h>
 #include <BLEServer.h>
 #include <BLEUtils.h>
-
 #if !defined(CONFIG_NIMBLE_ENABLED)
 #include <BLE2902.h>  // Bluedroid needs the notify descriptor added by hand
+#endif
 #endif
 
 // Nordic UART Service. Override before including to use other UUIDs; give the
@@ -52,10 +64,16 @@
 #define YQ_BLE_MTU 247
 #endif
 
+#if YQ_BLE_LEGACY
 class YQBleStream : public Stream, private BLEServerCallbacks, private BLECharacteristicCallbacks {
+#else
+class YQBleStream : public Stream {
+#endif
  public:
   // Starts advertising the service under `deviceName`. Call once, from setup().
-  void begin(const char* deviceName) {
+  // False if the BLE stack would not start; nothing is advertised then.
+  bool begin(const char* deviceName) {
+#if YQ_BLE_LEGACY
     BLEDevice::init(deviceName);
     BLEDevice::setMTU(YQ_BLE_MTU);
     _server = BLEDevice::createServer();
@@ -75,6 +93,41 @@ class YQBleStream : public Stream, private BLEServerCallbacks, private BLECharac
     advertising->addServiceUUID(YQ_BLE_SERVICE_UUID);
     advertising->setScanResponse(true);
     _server->startAdvertising();
+    return true;
+#else
+    if (!BLE.begin(deviceName)) return false;
+    BLE.setMTU(YQ_BLE_MTU);
+    _server = BLE.createServer();
+    if (!_server) return false;
+
+    // These run on the BLE stack's task; see the note on _head and _tail below.
+    _server.onConnect([this](BLEServer&, const BLEConnInfo& conn) {
+      _conn = conn.getHandle();
+      _connected = true;
+    });
+    _server.onDisconnect([this](BLEServer&, const BLEConnInfo&, uint8_t) { _connected = false; });
+    _server.advertiseOnDisconnect(true);  // so the app can reconnect
+
+    const BLEUUID serviceUuid(YQ_BLE_SERVICE_UUID);
+    BLEService service = _server.createService(serviceUuid);
+    if (!service) return false;
+    _tx = service.createCharacteristic(BLEUUID(YQ_BLE_TX_UUID), BLEProperty::Notify, BLEPermission::ReadOpen);
+    BLECharacteristic rx = service.createCharacteristic(
+        BLEUUID(YQ_BLE_RX_UUID), BLEProperty::Write | BLEProperty::WriteNR, BLEPermission::WriteOpen);
+    if (!_tx || !rx) return false;
+    rx.onWrite([this](BLECharacteristic& chr, const BLEConnInfo&) {
+      size_t n = 0;
+      const uint8_t* p = chr.getValue(&n);
+      if (p) receive(p, n);
+    });
+    if (!_server.start()) return false;  // commits the services; 4.x needs this
+
+    BLEAdvertising advertising = BLE.getAdvertising();
+    advertising.reset();
+    advertising.setName(deviceName);
+    advertising.addServiceUUID(serviceUuid);
+    return (bool)advertising.start();
+#endif
   }
 
   // True while an app is connected.
@@ -105,15 +158,14 @@ class YQBleStream : public Stream, private BLEServerCallbacks, private BLECharac
   // Print
   size_t write(uint8_t b) override { return write(&b, 1); }
   size_t write(const uint8_t* data, size_t size) override {
-    if (!_connected || !_tx) return size;  // nobody listening; drop
+    if (!_connected) return size;  // nobody listening; drop
     // The MTU can change just after connecting, so it is read for every write.
-    const uint16_t mtu = _server->getPeerMTU(_server->getConnId());
+    const uint16_t mtu = peerMtu();
     const uint16_t room = mtu > 23 ? mtu - 3 : 20;  // 0 from the stack means no answer yet
     const size_t chunk = room < _chunk ? room : _chunk;
     for (size_t sent = 0; sent < size;) {
       const size_t n = (size - sent) < chunk ? (size - sent) : chunk;
-      _tx->setValue(const_cast<uint8_t*>(data) + sent, n);
-      _tx->notify();
+      notify(data + sent, n);
       sent += n;
       if (_gap) delay(_gap);
     }
@@ -121,16 +173,9 @@ class YQBleStream : public Stream, private BLEServerCallbacks, private BLECharac
   }
 
  private:
-  // The BLE stack calls these from its own task; _head is written only there
-  // and _tail only by read(), so each side owns one index.
-  void onConnect(BLEServer*) override { _connected = true; }
-  void onDisconnect(BLEServer*) override {
-    _connected = false;
-    _server->startAdvertising();  // so the app can reconnect
-  }
-  void onWrite(BLECharacteristic* c) override {
-    const uint8_t* p = c->getData();
-    const size_t n = c->getLength();
+  // The BLE stack calls the callbacks from its own task; _head is written only
+  // there and _tail only by read(), so each side owns one index.
+  void receive(const uint8_t* p, size_t n) {
     for (size_t i = 0; i < n; i++) {
       const uint16_t next = (_head + 1) % sizeof _buf;
       if (next == _tail) break;  // full: the CRC will reject the torn frame
@@ -139,8 +184,29 @@ class YQBleStream : public Stream, private BLEServerCallbacks, private BLECharac
     }
   }
 
+#if YQ_BLE_LEGACY
+  uint16_t peerMtu() const { return _server->getPeerMTU(_server->getConnId()); }
+  void notify(const uint8_t* data, size_t n) {
+    _tx->setValue(const_cast<uint8_t*>(data), n);
+    _tx->notify();
+  }
+  void onConnect(BLEServer*) override { _connected = true; }
+  void onDisconnect(BLEServer*) override {
+    _connected = false;
+    _server->startAdvertising();  // so the app can reconnect
+  }
+  void onWrite(BLECharacteristic* c) override { receive(c->getData(), c->getLength()); }
+
   BLEServer* _server = nullptr;
   BLECharacteristic* _tx = nullptr;
+#else
+  uint16_t peerMtu() const { return _server.getPeerMTU(_conn); }
+  void notify(const uint8_t* data, size_t n) { _tx.notify(data, n); }
+
+  BLEServer _server;
+  BLECharacteristic _tx;
+  volatile uint16_t _conn = 0;
+#endif
   volatile bool _connected = false;
   uint16_t _chunk = 512, _gap = 0;
   uint8_t _buf[YQ_BLE_RX_BUFFER];

@@ -263,6 +263,7 @@ const checks: Record<string, () => Promise<void>> = {
     board.startStream();
     await board.ping();
     await sketch.cmd("time 10");
+    await sketch.cmd("step 10000 3"); // three channels at 100 Hz
     await sketch.push("acc", ...Array.from({ length: 15 }, (_, i) => i));
     await until(() => packets.length === 1, "a packet");
     assert.equal(packets[0].streamID, "esp32_1:accelerometer:raw:acc");
@@ -311,6 +312,7 @@ const checks: Record<string, () => Promise<void>> = {
       const { sketch, board, packets, transport } = await connected(binary, "fast");
       board.startStream();
       await board.ping();
+      await sketch.cmd("step 200"); // 5000 Hz
       await sketch.push("s", ...Array.from({ length: perFrame * 2 }, (_, i) => i - 8));
       await until(() => packets.length === 2, "two packets");
       assert.deepEqual(Array.from(packets[0].data).slice(0, 3), [-8, -7, -6]);

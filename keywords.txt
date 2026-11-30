@@ -27,6 +27,7 @@ labels	KEYWORD2
 rate	KEYWORD2
 chunk	KEYWORD2
 categories	KEYWORD2
+ready	KEYWORD2
 push	KEYWORD2
 pushValue	KEYWORD2
 available	KEYWORD2

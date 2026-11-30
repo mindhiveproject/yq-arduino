@@ -46,11 +46,16 @@ def setUpModule():
         subprocess.run(cmd, check=True)
         BINARIES[name] = out
 
-    out = os.path.join(BUILD, "harness-ble")
-    subprocess.run([cxx, "-std=c++11", "-Wall", "-Wextra", "-Werror", "-DESP32", "-I" + os.path.join(ROOT, "test", "mock"),
-                    "-I" + os.path.join(ROOT, "src"), os.path.join(ROOT, "test", "ble_harness.cpp"),
-                    os.path.join(ROOT, "src", "YQ.cpp"), "-o", out], check=True)
-    BINARIES["ble"] = out
+    # YQBleStream is built once for each BLE API the ESP32 core has had, each against
+    # its own mock: arduino-esp32 3.x (BLEDevice.h) and 4.x (BLE.h).
+    for name, major in (("ble3", 3), ("ble4", 4)):
+        out = os.path.join(BUILD, "harness-" + name)
+        subprocess.run([cxx, "-std=c++11", "-Wall", "-Wextra", "-Werror", "-DESP32",
+                        "-DESP_ARDUINO_VERSION_MAJOR=%d" % major, "-I" + os.path.join(ROOT, "test", "mock"),
+                        "-I" + os.path.join(ROOT, "test", "mock", name), "-I" + os.path.join(ROOT, "src"),
+                        os.path.join(ROOT, "test", "ble_harness.cpp"), os.path.join(ROOT, "src", "YQ.cpp"),
+                        "-o", out], check=True)
+        BINARIES[name] = out
 
 
 def tearDownModule():
@@ -227,6 +232,7 @@ class WorkedExample(unittest.TestCase):
         d = Board(self, "avr", "two")
         d.start()
         d.cmd("time 123456")
+        d.cmd("step 4000")  # b runs at 250 Hz
         d.cmd("push b 100 -2 3000")
         self.assertEqual(d.raw_out(), vector("data: three int16 samples"))
 
@@ -263,6 +269,7 @@ class Session(unittest.TestCase):
         d.send([4, 1])
         d.out()
         d.send([5])
+        d.cmd("step 10000 3")  # acc: three channels at 100 Hz
         d.cmd("push acc " + " ".join(["7"] * 15))  # exactly one chunk of 5 samples
         samples = data_samples(d.out()[0])
         self.assertEqual(samples, [7] * 15)
@@ -438,28 +445,30 @@ class Sensors(unittest.TestCase):
         d = Board(self, "full", "io")
         d.start()
         d.cmd("time 10")
+        d.cmd("step 10000 3")  # acc: three channels at 100 Hz
         for i in range(14):
             d.cmd("push acc %d" % i)
         self.assertEqual(d.out(), [])  # 14 values: four whole samples and a half
-        d.cmd("time 20")
         d.cmd("push acc 14")  # the 15th value completes the fifth sample (100 Hz / 20)
         [msg] = d.out()
-        self.assertEqual(msg[:3], [3, 0, 10000])  # stamped when the first value arrived, in us
+        self.assertEqual(msg[:3], [3, 0, 10000])  # stamped with the first sample's slot, in us
         self.assertEqual(data_samples(msg), list(range(15)))
 
     def test_flush_sends_whole_samples_and_keeps_the_rest(self):
         d = Board(self, "full", "io")
         d.start()
         d.cmd("time 1")
-        d.cmd("push acc 1 2 3 4")
+        d.cmd("push acc 1 2 3")
+        d.cmd("time 11")
+        d.cmd("push acc 4")
         d.cmd("flush")
         [msg] = d.out()
         self.assertEqual(data_samples(msg), [1, 2, 3])
-        d.cmd("time 2")
+        d.cmd("time 12")
         d.cmd("push acc 5 6")
         d.cmd("flush acc")
         [msg] = d.out()
-        self.assertEqual((msg[2], data_samples(msg)), (1000, [4, 5, 6]))  # stamped when value 4 arrived
+        self.assertEqual((msg[2], data_samples(msg)), (11000, [4, 5, 6]))  # value 4's slot
 
     def test_flush_with_nothing_buffered_sends_nothing(self):
         d = Board(self, "full", "io")
@@ -481,15 +490,17 @@ class Sensors(unittest.TestCase):
         d.start()
         d.cmd("push btn 300 -5 128")
         self.assertEqual([m[3] for m in d.out()], [b"\xff", b"\x00", b"\x80"])
-        d.cmd("push tmp 300")
-        d.cmd("push tmp -300")
+        d.cmd("step 1000000")  # tmp runs at 1 Hz
+        d.cmd("push tmp 300 -300")
         self.assertEqual([data_samples(m, "<b") for m in d.out()], [[127], [-128]])
 
     def test_push_value_applies_scale_and_offset(self):
         d = Board(self, "full", "io")
         d.start()
+        d.cmd("step 1000000")  # tmp runs at 1 Hz
         d.cmd("pushv tmp 22.6 -3.5 1e9")  # int8, scale 1: rounds half away from zero, then clamps
         self.assertEqual([data_samples(m, "<b") for m in d.out()], [[23], [-4], [127]])
+        d.cmd("step 10000 3")  # acc: three channels at 100 Hz
         d.cmd("pushv acc " + " ".join(["1.5"] * 15))  # scale 0.5, offset -1: (1.5 + 1) / 0.5
         self.assertEqual(data_samples(d.out()[0]), [5] * 15)
 
@@ -498,6 +509,7 @@ class Sensors(unittest.TestCase):
             with self.subTest(build):
                 d = Board(self, build, "fast")
                 d.start()
+                d.cmd("step 200")  # 5000 Hz
                 d.cmd("push s " + " ".join(["1"] * (per_frame * 2)))
                 wire = d.raw_out()
                 frames = [p for p in wire.split(b"\x00") if p]
@@ -505,6 +517,111 @@ class Sensors(unittest.TestCase):
                 for p in frames:
                     self.assertLessEqual(len(p), mf + 1)
                     self.assertEqual(len(data_samples(ref.unframe(p + b"\x00"))), per_frame)
+
+
+class Rate(unittest.TestCase):
+    """A sensor with a rate keeps to it, whatever the sketch's loop does. "spec" is
+    a 50 Hz stream (20 ms slots, two samples a frame) stamped in milliseconds."""
+
+    def at(self, d, us):
+        d.cmd("time %d" % (us // 1000))
+        d.cmd("tick %d" % (us % 1000))
+
+    def frames(self, d):
+        return [(m[2], data_samples(m, "<H")) for m in d.out()]
+
+    def test_an_early_push_is_dropped_and_an_on_time_one_is_sent(self):
+        d = Board(self, "full", "spec")
+        d.start()
+        self.at(d, 1000000)
+        self.assertEqual(d.cmd("ready pot"), "ready 1")
+        self.assertEqual(d.cmd("push pot 1"), "push 1")
+        self.at(d, 1010000)
+        self.assertEqual(d.cmd("ready pot"), "ready 0")
+        self.assertEqual(d.cmd("push pot 2"), "push 0")
+        self.at(d, 1020000)
+        self.assertEqual(d.cmd("ready pot"), "ready 1")
+        self.assertEqual(d.cmd("push pot 3"), "push 1")
+        self.assertEqual(self.frames(d), [(1000, [1, 3])])
+
+    def test_push_allows_a_quarter_period_early_and_ready_does_not(self):
+        d = Board(self, "full", "spec")
+        d.start()
+        self.at(d, 0)
+        d.cmd("push pot 1")
+        self.at(d, 14999)  # 5001 us early
+        self.assertEqual(d.cmd("push pot 2"), "push 0")
+        self.at(d, 15000)  # 5000 us early: a quarter of the period
+        self.assertEqual(d.cmd("ready pot"), "ready 0")
+        self.assertEqual(d.cmd("push pot 3"), "push 1")
+        self.assertEqual(self.frames(d), [(0, [1, 3])])  # stamped with the slots
+
+    def test_a_loop_that_asks_ready_samples_at_exactly_the_rate(self):
+        d = Board(self, "full", "spec")
+        d.start()
+        for ms in range(0, 100):  # a loop that comes round every millisecond
+            self.at(d, ms * 1000)
+            if d.cmd("ready pot") == "ready 1":
+                self.assertEqual(d.cmd("push pot %d" % ms), "push 1")
+        self.assertEqual(self.frames(d), [(0, [0, 20]), (40, [40, 60])])
+        d.cmd("flush")
+        self.assertEqual(self.frames(d), [(80, [80])])
+
+    def test_a_jittery_loop_is_stamped_on_an_even_grid(self):
+        d = Board(self, "full", "spec")
+        d.start()
+        for ms in (0, 23, 38, 64, 79):  # slots 0, 20, 40, 60, 80, give or take
+            self.at(d, ms * 1000)
+            self.assertEqual(d.cmd("push pot %d" % ms), "push 1")
+        d.cmd("flush")
+        self.assertEqual(self.frames(d), [(0, [0, 23]), (40, [38, 64]), (80, [79])])
+
+    def test_a_missed_slot_starts_a_new_frame(self):
+        d = Board(self, "full", "spec")
+        d.start()
+        for ms in (0, 20, 40, 85, 105):  # 60 and 80 never come
+            self.at(d, ms * 1000)
+            self.assertEqual(d.cmd("push pot %d" % ms), "push 1")
+        self.assertEqual(self.frames(d), [(0, [0, 20]), (40, [40]), (85, [85, 105])])
+
+    def test_an_early_sample_is_dropped_whole(self):
+        d = Board(self, "full", "io")  # acc: three channels at 100 Hz, stamped in us
+        d.start()
+        self.at(d, 0)
+        self.assertEqual(d.cmd("push acc 1 2 3"), "push 1")
+        self.at(d, 1000)
+        self.assertEqual(d.cmd("push acc 4"), "push 0")
+        self.assertEqual(d.cmd("ready acc"), "ready 0")  # mid-way through a dropped sample
+        self.assertEqual(d.cmd("push acc 5 6"), "push 0")
+        self.at(d, 10000)
+        self.assertEqual(d.cmd("push acc 7 8 9"), "push 1")
+        d.cmd("flush")
+        [msg] = d.out()
+        self.assertEqual((msg[2], data_samples(msg)), (0, [1, 2, 3, 7, 8, 9]))
+
+    def test_start_begins_a_new_schedule(self):
+        d = Board(self, "full", "spec")
+        d.start()
+        self.at(d, 1000)
+        d.cmd("push pot 1")
+        d.send([6])
+        d.send([5])
+        self.at(d, 2000)
+        self.assertEqual(d.cmd("push pot 2"), "push 1")
+        d.cmd("flush")
+        self.assertEqual(self.frames(d), [(2, [2])])
+
+    def test_ready_needs_the_app_and_an_irregular_stream_is_always_ready(self):
+        d = Board(self, "full", "io")
+        d.send([4, 1])
+        d.out()
+        self.assertEqual(d.cmd("ready acc"), "ready 0")
+        self.assertEqual(d.cmd("ready btn"), "ready 0")
+        d.send([5])
+        self.assertEqual(d.cmd("ready acc"), "ready 1")
+        self.assertEqual(d.cmd("ready btn"), "ready 1")
+        d.cmd("push btn 1")
+        self.assertEqual(d.cmd("ready btn"), "ready 1")
 
 
 class Actuators(unittest.TestCase):
@@ -578,8 +695,8 @@ class Actuators(unittest.TestCase):
 class BleBoard:
     """A running BLE harness: the Esp32Ble sketch on a mock radio."""
 
-    def __init__(self, test):
-        self.p = subprocess.Popen([BINARIES["ble"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+    def __init__(self, test, api):
+        self.p = subprocess.Popen([BINARIES[api]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
                                   bufsize=1)
         test.addCleanup(self.close)
         self.cmd("begin")
@@ -619,8 +736,9 @@ def decoded(wire):
     return [ref.unframe(p + b"\x00") for p in wire.split(b"\x00") if p]
 
 
-class BleStream(unittest.TestCase):
-    """YQBleStream on a mock of the ESP32 core's BLE library."""
+class BleStreamTests:
+    """YQBleStream on a mock of the ESP32 core's BLE library. The subclasses below run
+    every test on each API the core has had; API names the harness build."""
 
     def wave(self, board):
         """A 188-byte frame on the wire, as the notifications that carried it."""
@@ -629,7 +747,7 @@ class BleStream(unittest.TestCase):
         return board.notes()
 
     def test_advertises_the_nordic_uart_service_and_accepts_a_large_mtu(self):
-        board = BleBoard(self)
+        board = BleBoard(self, self.API)
         info = dict(kv.split("=") for kv in board.cmd("info").split()[1:])
         self.assertEqual(info["service"], "6E400001-B5A3-F393-E0A9-E50E24DCCA9E")
         self.assertEqual(info["advertising"], "1")
@@ -638,13 +756,13 @@ class BleStream(unittest.TestCase):
         self.assertEqual(info["txprops"], "notify")
 
     def test_nothing_is_sent_with_nobody_connected(self):
-        board = BleBoard(self)
+        board = BleBoard(self, self.API)
         board.cmd("write " + ref.frame([4, 1]).hex())
         board.cmd("poll")
         self.assertEqual(board.notes(), [])
 
     def test_a_frame_written_in_pieces_is_heard(self):
-        board = BleBoard(self)
+        board = BleBoard(self, self.API)
         board.connect()
         for byte in ref.frame([4, 1]):
             board.write(bytes([byte]))
@@ -653,7 +771,7 @@ class BleStream(unittest.TestCase):
         self.assertEqual([m[0] for m in messages[1:]], [2, 2, 2])
 
     def test_notifications_stay_at_20_bytes_on_the_smallest_mtu(self):
-        board = BleBoard(self)
+        board = BleBoard(self, self.API)
         board.connect(mtu=23)
         board.start()
         notes = self.wave(board)
@@ -664,7 +782,7 @@ class BleStream(unittest.TestCase):
     def test_notifications_follow_a_negotiated_mtu(self):
         for mtu, expected in ((185, 2), (247, 1)):
             with self.subTest(mtu=mtu):
-                board = BleBoard(self)
+                board = BleBoard(self, self.API)
                 board.connect(mtu=mtu)
                 board.start()
                 notes = self.wave(board)
@@ -674,7 +792,7 @@ class BleStream(unittest.TestCase):
                 self.assertEqual(board.cmd("truncated"), "truncated 0")
 
     def test_an_mtu_that_changes_after_connecting_is_picked_up(self):
-        board = BleBoard(self)
+        board = BleBoard(self, self.API)
         board.connect(mtu=23)
         board.start()
         self.assertEqual(max(map(len, self.wave(board))), 20)
@@ -682,7 +800,7 @@ class BleStream(unittest.TestCase):
         self.assertEqual(max(map(len, self.wave(board))), 97)
 
     def test_an_mtu_the_stack_does_not_know_falls_back_to_20(self):
-        board = BleBoard(self)
+        board = BleBoard(self, self.API)
         board.connect(mtu=0)  # NimBLE's answer for a connection it has no record of
         board.start()
         notes = self.wave(board)
@@ -691,7 +809,7 @@ class BleStream(unittest.TestCase):
         self.assertEqual(board.cmd("truncated"), "truncated 0")
 
     def test_set_chunk_size_limits_but_cannot_overflow_the_mtu(self):
-        board = BleBoard(self)
+        board = BleBoard(self, self.API)
         board.connect(mtu=185)
         board.start()
         board.cmd("chunk 50")
@@ -702,16 +820,17 @@ class BleStream(unittest.TestCase):
         self.assertEqual(max(map(len, self.wave(board))), 20)
 
     def test_set_notify_gap_waits_between_notifications(self):
-        board = BleBoard(self)
+        board = BleBoard(self, self.API)
         board.connect()
         board.start()
         board.cmd("gap 5")
         before = int(board.cmd("now").split()[1])
         notes = self.wave(board)
-        self.assertEqual(int(board.cmd("now").split()[1]) - before, 5 * len(notes))
+        # 30 samples at 100 Hz, plus the gaps
+        self.assertEqual(int(board.cmd("now").split()[1]) - before, 30 * 10 + 5 * len(notes))
 
     def test_losing_the_app_returns_to_idle_and_advertises_again(self):
-        board = BleBoard(self)
+        board = BleBoard(self, self.API)
         board.connect()
         board.start()
         self.assertEqual(board.cmd("state").split()[1], "1")
@@ -721,7 +840,7 @@ class BleStream(unittest.TestCase):
         self.assertIn("advertising=1", board.cmd("info"))
 
     def test_a_full_receive_buffer_costs_a_frame_and_then_recovers(self):
-        board = BleBoard(self)
+        board = BleBoard(self, self.API)
         board.connect()
         board.cmd("write " + (b"\x55" * 600 + b"\x00").hex())  # more than YQ_BLE_RX_BUFFER, unread
         board.loop()
@@ -736,6 +855,16 @@ class BleStream(unittest.TestCase):
         self.assertEqual(decoded(b"".join(board.notes()))[0][0], 1)
 
 
+class BleStream3(BleStreamTests, unittest.TestCase):
+    """arduino-esp32 3.x: BLEDevice.h, raw pointers, callback classes."""
+    API = "ble3"
+
+
+class BleStream4(BleStreamTests, unittest.TestCase):
+    """arduino-esp32 4.x: BLE.h, handles, lambdas, and a server that must be started."""
+    API = "ble4"
+
+
 @unittest.skipUnless(os.path.exists(os.path.join(YQ_DATA, "node_modules", ".bin", "esbuild")),
                      "needs a yq-data checkout with npm install run; set YQ_DATA if it is not next to this repo")
 class AgainstTheApp(unittest.TestCase):
@@ -746,7 +875,7 @@ class AgainstTheApp(unittest.TestCase):
         subprocess.run([os.path.join(YQ_DATA, "node_modules", ".bin", "esbuild"), os.path.join(ROOT, "test", "app_e2e.ts"),
                         "--bundle", "--platform=node", "--format=cjs", "--log-level=warning",
                         "--alias:yq-data=" + os.path.abspath(YQ_DATA), "--outfile=" + bundle], check=True)
-        run = subprocess.run(["node", bundle, BINARIES["full"], BINARIES["avr"], BINARIES["ble"]], capture_output=True, text=True,
+        run = subprocess.run(["node", bundle, BINARIES["full"], BINARIES["avr"], BINARIES["ble4"]], capture_output=True, text=True,
                              timeout=120)
         # Results print as they finish, so a run that died would otherwise look clean.
         self.assertEqual(run.returncode, 0, run.stderr)
