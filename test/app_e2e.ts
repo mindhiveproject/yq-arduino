@@ -306,7 +306,7 @@ const checks: Record<string, () => Promise<void>> = {
     assert.equal(board.protocol.stats.badPayload, 0);
   },
 
-  async "the largest source frames decode at both frame sizes"() {
+  async "the largest sensor frames decode at both frame sizes"() {
     for (const [binary, perFrame] of [[fullBinary, 120], [avrBinary, 16]] as const) {
       const { sketch, board, packets, transport } = await connected(binary, "fast");
       board.startStream();
@@ -319,7 +319,7 @@ const checks: Record<string, () => Promise<void>> = {
     }
   },
 
-  async "sinks receive quantised values"() {
+  async "actuators receive quantised values"() {
     const { sketch, board } = await connected(fullBinary, "io");
     board.write("led", [1, 2, 300]); // clamped to uint8
     board.write("servo", 96); // (96 - 90) / 0.1
@@ -338,7 +338,7 @@ const checks: Record<string, () => Promise<void>> = {
     assert.deepEqual(await sketch.read("led", 2), [69, 70]); // the newest 32 of 100
   },
 
-  async "an overflowing multi-channel sink stays aligned"() {
+  async "an overflowing multi-channel actuator stays aligned"() {
     const { sketch, board } = await connected(avrBinary, "rgb");
     board.write("rgb", Array.from({ length: 40 }, (_, i) => [i * 3, i * 3 + 1, i * 3 + 2]).flat());
     await board.ping();

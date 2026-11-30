@@ -17,10 +17,10 @@ uint32_t mock_millis = 0;
 
 static YQBleStream ble;
 static YQBoard yq(ble, "esp32-1");
-static YQSource pot = yq.source("pot", YQ_UINT16).rate(100).chunk(1);
+static YQSensor pot = yq.sensor("pot", YQ_UINT16).rate(100).chunk(1);
 // Thirty samples of three int16 channels: one frame of 180 bytes of samples.
-static YQSource wave = yq.source("wave", YQ_INT16).channels(3).rate(100).chunk(30);
-static YQSink led = yq.sink("led", YQ_UINT8);
+static YQSensor wave = yq.sensor("wave", YQ_INT16).channels(3).rate(100).chunk(30);
+static YQActuator led = yq.actuator("led", YQ_UINT8);
 
 static std::string hex(const std::vector<uint8_t>& v) {
   static const char* d = "0123456789abcdef";
@@ -98,10 +98,10 @@ int main() {
       std::cout << "ok\n";
     } else if (cmd == "push") {
       in >> a;
-      YQSource& source = a == "wave" ? wave : pot;
+      YQSensor& sensor = a == "wave" ? wave : pot;
       bool ok = true;
       long v;
-      while (in >> v) ok = source.push((int32_t)v) && ok;
+      while (in >> v) ok = sensor.push((int32_t)v) && ok;
       std::cout << "push " << ok << "\n";
     } else if (cmd == "flush") {
       yq.flush();

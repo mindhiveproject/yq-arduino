@@ -17,8 +17,8 @@
 uint32_t mock_millis = 0;
 
 static Stream io;
-static std::map<std::string, YQSource> sources;
-static std::map<std::string, YQSink> sinks;
+static std::map<std::string, YQSensor> sensors;
+static std::map<std::string, YQActuator> actuators;
 static const char* const kXYZ[] = {"x", "y", "z"};
 static const char* const kButton[] = {"released", "pressed"};
 
@@ -42,86 +42,86 @@ static std::vector<uint8_t> unhex(const std::string& s) {
 static YQBoard* make(const std::string& name) {
   if (name == "spec") {  // the board in the spec's worked example
     YQBoard* d = new YQBoard(io, "uno-1");
-    sources["pot"] = d->source("pot", YQ_UINT16).rate(50).scale(5.0f / 1024);
+    sensors["pot"] = d->sensor("pot", YQ_UINT16).rate(50).scale(5.0f / 1024);
     return d;
   }
   if (name == "two") {  // data index 1, as in the spec's data example
     YQBoard* d = new YQBoard(io, "uno-1");
-    sources["a"] = d->source("a", YQ_UINT16).rate(50);
-    sources["b"] = d->source("b", YQ_INT16).rate(250).chunk(3);
+    sensors["a"] = d->sensor("a", YQ_UINT16).rate(50);
+    sensors["b"] = d->sensor("b", YQ_INT16).rate(250).chunk(3);
     return d;
   }
   if (name == "io") {  // a bit of everything
     YQBoard* d = new YQBoard(io, F("esp32:1"));
     d->name("Lab ESP32").firmware("0.1.0").timeUnit(YQ_US);
-    sources["acc"] = d->source(F("acc"), YQ_INT16)
+    sensors["acc"] = d->sensor(F("acc"), YQ_INT16)
                          .modality("accelerometer").channels(3).rate(100).scale(0.5f).offset(-1.0f)
                          .unit("g").labels(kXYZ, 3);
-    sinks["led"] = d->sink("led", YQ_UINT8);
-    sources["btn"] = d->source("btn", YQ_UINT8).modality("event_marker").categories(kButton, 2);
-    sinks["servo"] = d->sink("servo", YQ_INT16).scale(0.1f).offset(90);
-    sources["tmp"] = d->source("tmp", YQ_INT8).rate(1).chunk(1);
+    actuators["led"] = d->actuator("led", YQ_UINT8);
+    sensors["btn"] = d->sensor("btn", YQ_UINT8).modality("event_marker").categories(kButton, 2);
+    actuators["servo"] = d->actuator("servo", YQ_INT16).scale(0.1f).offset(90);
+    sensors["tmp"] = d->sensor("tmp", YQ_INT8).rate(1).chunk(1);
     return d;
   }
   if (name == "tight") {  // descriptors that only fit once labels are dropped
     YQBoard* d = new YQBoard(io, "a-rather-long-device-identifier");
     static const char* const L[] = {"first-long-label", "second-long-label", "third-long-label"};
-    sources["s"] = d->source("a-stream-with-a-long-name", YQ_INT16)
+    sensors["s"] = d->sensor("a-stream-with-a-long-name", YQ_INT16)
                        .channels(3).rate(10).unit("a-long-unit-name").labels(L, 3);
     return d;
   }
   if (name == "fast") {  // a chunk bigger than any frame
     YQBoard* d = new YQBoard(io, "f");
-    sources["s"] = d->source("s", YQ_INT16).rate(5000);
+    sensors["s"] = d->sensor("s", YQ_INT16).rate(5000);
     return d;
   }
   if (name == "wide") {  // one sample is bigger than any frame
     YQBoard* d = new YQBoard(io, "w");
-    sources["s"] = d->source("s", YQ_INT16).channels(200);
+    sensors["s"] = d->sensor("s", YQ_INT16).channels(200);
     return d;
   }
   if (name == "vectors") {  // one stream per descriptor in protocol/vectors.json
     YQBoard* d = new YQBoard(io, "uno-1");
-    sources["pot"] = d->source("pot", YQ_UINT16).rate(50).scale(0.0048828125f);
-    sources["imu"] = d->source("imu", YQ_INT16)
+    sensors["pot"] = d->sensor("pot", YQ_UINT16).rate(50).scale(0.0048828125f);
+    sensors["imu"] = d->sensor("imu", YQ_INT16)
                          .modality("accelerometer").channels(3).rate(100).scale(0.00048828125f)
                          .labels(kXYZ, 3).unit("g");
-    sources["button"] = d->source("button", YQ_UINT8).modality("event_marker").categories(kButton, 2);
-    sinks["led"] = d->sink("led", YQ_UINT8);
-    sources["temp"] = d->source("temp", YQ_INT16).modality("temperature").rate(1).scale(0.01f).offset(20)
+    sensors["button"] = d->sensor("button", YQ_UINT8).modality("event_marker").categories(kButton, 2);
+    actuators["led"] = d->actuator("led", YQ_UINT8);
+    sensors["temp"] = d->sensor("temp", YQ_INT16).modality("temperature").rate(1).scale(0.01f).offset(20)
                           .unit("\xC2\xB0" "C");
     return d;
   }
   if (name == "named") {  // the vectors' "board with name and firmware"
     YQBoard* d = new YQBoard(io, "esp-1");
     d->name("ESP32 rig").firmware("0.1.0").timeUnit(YQ_US);
-    for (int i = 0; i < 3; i++) d->sink("s", YQ_UINT8);
+    for (int i = 0; i < 3; i++) d->actuator("s", YQ_UINT8);
     return d;
   }
   if (name == "cat") {  // a categorical stream declared as if it were regular
     YQBoard* d = new YQBoard(io, "c");
-    sources["btn"] = d->source("btn", YQ_UINT8).channels(3).rate(50).chunk(4).categories(kButton, 2);
+    sensors["btn"] = d->sensor("btn", YQ_UINT8).channels(3).rate(50).chunk(4).categories(kButton, 2);
     return d;
   }
-  if (name == "rgb") {  // a multi-channel sink, whose queue overflows by whole samples
+  if (name == "rgb") {  // a multi-channel actuator, whose queue overflows by whole samples
     YQBoard* d = new YQBoard(io, "r");
-    sinks["rgb"] = d->sink("rgb", YQ_UINT8).channels(3);
+    actuators["rgb"] = d->actuator("rgb", YQ_UINT8).channels(3);
     return d;
   }
-  if (name == "widesink") {  // one sample is bigger than the queue
+  if (name == "wideactuator") {  // one sample is bigger than the queue
     YQBoard* d = new YQBoard(io, "w");
-    sinks["w"] = d->sink("w", YQ_INT16).channels(100);
+    actuators["w"] = d->actuator("w", YQ_INT16).channels(100);
     return d;
   }
   if (name == "longname") {  // a board message that only fits without its optional parts
     YQBoard* d = new YQBoard(io, "a-board-id");
     d->name("a human-readable name that is much too long").firmware("1.2.3-a-long-version");
-    sources["s"] = d->source("s", YQ_UINT8);
+    sensors["s"] = d->sensor("s", YQ_UINT8);
     return d;
   }
   if (name == "longid") {  // a board message that cannot fit at all
     YQBoard* d = new YQBoard(io, "an-identifier-so-long-that-no-small-frame-can-ever-carry-it");
-    sources["s"] = d->source("s", YQ_UINT8);
+    sensors["s"] = d->sensor("s", YQ_UINT8);
     return d;
   }
   std::cerr << "unknown scenario " << name << "\n";
@@ -152,14 +152,14 @@ int main(int argc, char** argv) {
       bool ok = true;
       if (cmd == "push") {
         long v;
-        while (in >> v) ok = sources.at(a).push((int32_t)v) && ok;
+        while (in >> v) ok = sensors.at(a).push((int32_t)v) && ok;
       } else {
         float v;
-        while (in >> v) ok = sources.at(a).pushValue(v) && ok;
+        while (in >> v) ok = sensors.at(a).pushValue(v) && ok;
       }
       std::cout << "push " << ok << "\n";
     } else if (cmd == "flush") {
-      if (in >> a) sources.at(a).flush();
+      if (in >> a) sensors.at(a).flush();
       else board->flush();
       std::cout << "ok\n";
     } else if (cmd == "idle") {
@@ -167,13 +167,13 @@ int main(int argc, char** argv) {
       std::cout << "ok\n";
     } else if (cmd == "avail") {
       in >> a;
-      std::cout << "avail " << sinks.at(a).available() << "\n";
+      std::cout << "avail " << actuators.at(a).available() << "\n";
     } else if (cmd == "read") {
       in >> a;
-      std::cout << "read " << sinks.at(a).read() << "\n";
+      std::cout << "read " << actuators.at(a).read() << "\n";
     } else if (cmd == "readv") {
       in >> a;
-      std::cout << "readv " << sinks.at(a).readValue() << "\n";
+      std::cout << "readv " << actuators.at(a).readValue() << "\n";
     } else if (cmd == "tx") {
       std::cout << "tx " << hex(io.tx) << "\n";
       io.tx.clear();

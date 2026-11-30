@@ -25,10 +25,10 @@ const char* const BUTTON_STATES[] = {"released", "pressed"};
 YQBoard yq(Serial, "sensor-1");
 
 // Raw readings are ADC counts; the app multiplies by the scale, so it sees volts.
-YQSource pot = yq.source("pot", YQ_UINT16).rate(50).scale(VOLTS_PER_COUNT).unit("V");
+YQSensor pot = yq.sensor("pot", YQ_UINT16).rate(50).scale(VOLTS_PER_COUNT).unit("V");
 
 // A button is a categorical stream: every change is sent once, with its time.
-YQSource button = yq.source("button", YQ_UINT8).modality("event_marker").categories(BUTTON_STATES, 2);
+YQSensor button = yq.sensor("button", YQ_UINT8).modality("event_marker").categories(BUTTON_STATES, 2);
 
 uint32_t lastSample = 0;
 bool wasPressed = false;

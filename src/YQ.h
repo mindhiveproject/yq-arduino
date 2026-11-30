@@ -6,7 +6,7 @@
 // BLE adapter in YQBle.h. All buffers are static; nothing is allocated.
 //
 //   YQBoard yq(Serial, "uno-1");
-//   YQSource pot = yq.source("pot", YQ_UINT16).rate(50).scale(5.0f / 1024);
+//   YQSensor pot = yq.sensor("pot", YQ_UINT16).rate(50).scale(5.0f / 1024);
 //
 //   void setup() { Serial.begin(115200); yq.begin(); }
 //   void loop()  { yq.poll(); if (yq.streaming()) pot.push(analogRead(A0)); }
@@ -30,7 +30,7 @@
 #endif
 
 #ifndef YQ_MAX_STREAMS
-// Sources plus sinks per board.
+// Sensors plus actuators per board.
 #if defined(__AVR__)
 #define YQ_MAX_STREAMS 4
 #else
@@ -39,8 +39,8 @@
 #endif
 
 #ifndef YQ_STREAM_BUFFER
-// Bytes of sample buffer per stream: the chunk a source accumulates, or the
-// queue a sink holds. At most 240.
+// Bytes of sample buffer per stream: the chunk a sensor accumulates, or the
+// queue an actuator holds. At most 240.
 #if defined(__AVR__)
 #define YQ_STREAM_BUFFER 32
 #else
@@ -62,7 +62,7 @@ class YQBoard;
 
 namespace yqi {
 
-enum Direction : uint8_t { SOURCE = 0, SINK = 1 };
+enum Direction : uint8_t { SENSOR = 0, ACTUATOR = 1 };
 
 struct StreamState {
   YQBoard* board;
@@ -70,20 +70,20 @@ struct StreamState {
   const char* const* labels;
   const char* const* categories;
   float k, o;
-  uint32_t t0;  // sources: time of the first buffered sample
+  uint32_t t0;  // sensors: time of the first buffered sample
   uint16_t rate;
   uint8_t index, direction, format, channels;
   uint8_t nLabels, nCategories;
   uint8_t chunk;       // samples per frame; 0 = derive from the rate
-  uint8_t maxSamples;  // sources: most samples one frame can carry
+  uint8_t maxSamples;  // sensors: most samples one frame can carry
   uint8_t fill;        // bytes buffered
-  uint8_t head;        // sinks: read position in buf
+  uint8_t head;        // actuators: read position in buf
   uint8_t buf[YQ_STREAM_BUFFER];
 };
 
 }  // namespace yqi
 
-// Settings shared by sources and sinks. Each returns the handle so calls chain.
+// Settings shared by sensors and actuators. Each returns the handle so calls chain.
 // Strings are kept by pointer, not copied: pass literals, or F("...") on AVR to
 // keep them in flash.
 template <class Derived>
@@ -141,21 +141,21 @@ class YQStreamConfig {
   yqi::StreamState* _s;
 };
 
-// Data going from the board to the app.
-class YQSource : public YQStreamConfig<YQSource> {
+// A stream the board reports to the app: a sensor reading, a button, a battery level.
+class YQSensor : public YQStreamConfig<YQSensor> {
  public:
-  explicit YQSource(yqi::StreamState* s = nullptr) : YQStreamConfig<YQSource>(s) {}
+  explicit YQSensor(yqi::StreamState* s = nullptr) : YQStreamConfig<YQSensor>(s) {}
 
   // Samples per second. Leave it at 0 (the default) for an irregular stream,
   // such as a button, where every push is sent at once with its own timestamp.
-  YQSource& rate(uint16_t hz) {
+  YQSensor& rate(uint16_t hz) {
     if (_s) _s->rate = hz;
     return *this;
   }
 
   // Samples sent per frame. The default is about 50 ms of data. A bigger chunk
   // lowers the 14-byte-per-frame overhead; a smaller one lowers latency.
-  YQSource& chunk(uint8_t samples) {
+  YQSensor& chunk(uint8_t samples) {
     if (_s) _s->chunk = samples;
     return *this;
   }
@@ -163,7 +163,7 @@ class YQSource : public YQStreamConfig<YQSource> {
   // Makes this a categorical stream: raw values are indexes into `names` (up to
   // 15). A button is {"released", "pressed"}, pushed as 0 or 1. A categorical
   // stream is always one irregular channel, whatever rate() or channels() say.
-  YQSource& categories(const char* const* names, uint8_t n) {
+  YQSensor& categories(const char* const* names, uint8_t n) {
     if (_s) {
       _s->categories = names;
       _s->nCategories = n > 15 ? 15 : n;
@@ -184,10 +184,10 @@ class YQSource : public YQStreamConfig<YQSource> {
   void flush();
 };
 
-// Data going from the app to the board.
-class YQSink : public YQStreamConfig<YQSink> {
+// A stream the app sends to the board, to drive an LED, a motor, a buzzer.
+class YQActuator : public YQStreamConfig<YQActuator> {
  public:
-  explicit YQSink(yqi::StreamState* s = nullptr) : YQStreamConfig<YQSink>(s) {}
+  explicit YQActuator(yqi::StreamState* s = nullptr) : YQStreamConfig<YQActuator>(s) {}
 
   // Raw values waiting to be read. For several channels they arrive interleaved,
   // so read `channels` values per sample. When the queue is full the oldest
@@ -216,10 +216,10 @@ class YQBoard {
 
   // `name` becomes the last part of the stream ID. Colons are replaced with
   // underscores. Declare every stream before begin().
-  YQSource source(const char* name, YQFormat format) { return YQSource(add(yqi::Str(name), format, yqi::SOURCE)); }
-  YQSource source(const __FlashStringHelper* name, YQFormat format) { return YQSource(add(yqi::Str(name), format, yqi::SOURCE)); }
-  YQSink sink(const char* name, YQFormat format) { return YQSink(add(yqi::Str(name), format, yqi::SINK)); }
-  YQSink sink(const __FlashStringHelper* name, YQFormat format) { return YQSink(add(yqi::Str(name), format, yqi::SINK)); }
+  YQSensor sensor(const char* name, YQFormat format) { return YQSensor(add(yqi::Str(name), format, yqi::SENSOR)); }
+  YQSensor sensor(const __FlashStringHelper* name, YQFormat format) { return YQSensor(add(yqi::Str(name), format, yqi::SENSOR)); }
+  YQActuator actuator(const char* name, YQFormat format) { return YQActuator(add(yqi::Str(name), format, yqi::ACTUATOR)); }
+  YQActuator actuator(const __FlashStringHelper* name, YQFormat format) { return YQActuator(add(yqi::Str(name), format, yqi::ACTUATOR)); }
 
   // Call after the Stream is open (after Serial.begin). Returns false if the
   // board or a stream does not fit in YQ_MAX_FRAME, for example a channel count
@@ -231,10 +231,10 @@ class YQBoard {
   // nothing has arrived.
   void poll();
 
-  // True between the app's `start` and `stop`. Sources only send then.
+  // True between the app's `start` and `stop`. Sensors only send then.
   bool streaming() const { return _streaming; }
 
-  // Sends every source's buffered samples now.
+  // Sends every sensor's buffered samples now.
   void flush();
 
   // Back to idle: stops streaming and empties the buffers. The app does this
@@ -246,7 +246,7 @@ class YQBoard {
   uint16_t dropped() const { return _dropped; }
 
  private:
-  friend class YQSource;
+  friend class YQSensor;
 
   YQBoard(Stream& io, yqi::Str id);
   YQBoard(const YQBoard&) = delete;
@@ -254,7 +254,7 @@ class YQBoard {
 
   yqi::StreamState* add(yqi::Str name, YQFormat format, yqi::Direction dir);
   bool prepare();
-  void clearSources();
+  void clearSensors();
   uint32_t now() const { return _unit == YQ_US ? micros() : millis(); }
 
   void frame();

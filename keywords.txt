@@ -1,14 +1,14 @@
 # Datatypes (KEYWORD1)
 YQBoard	KEYWORD1
-YQSource	KEYWORD1
-YQSink	KEYWORD1
+YQSensor	KEYWORD1
+YQActuator	KEYWORD1
 YQBleStream	KEYWORD1
 YQFormat	KEYWORD1
 YQTimeUnit	KEYWORD1
 
 # Methods and functions (KEYWORD2)
-source	KEYWORD2
-sink	KEYWORD2
+sensor	KEYWORD2
+actuator	KEYWORD2
 begin	KEYWORD2
 poll	KEYWORD2
 streaming	KEYWORD2

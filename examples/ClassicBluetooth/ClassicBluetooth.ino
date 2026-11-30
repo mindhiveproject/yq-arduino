@@ -18,7 +18,7 @@
 SoftwareSerial bluetooth(10, 11);  // RX, TX
 
 YQBoard yq(bluetooth, "uno-bt");
-YQSource pot = yq.source("pot", YQ_UINT16).rate(10).scale(5.0f / 1023).unit("V");
+YQSensor pot = yq.sensor("pot", YQ_UINT16).rate(10).scale(5.0f / 1023).unit("V");
 
 uint32_t lastSample = 0;
 

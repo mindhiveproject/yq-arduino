@@ -14,7 +14,7 @@ const uint8_t LED_PIN = 9;
 #endif
 
 YQBoard yq(Serial, "led-1");
-YQSink led = yq.sink("led", YQ_UINT8);
+YQActuator led = yq.actuator("led", YQ_UINT8);
 
 void setup() {
   pinMode(LED_PIN, OUTPUT);
